@@ -1,0 +1,75 @@
+# Dependencies & build/render outputs
+node_modules/
+out/
+dist/
+build/
+.remotion/
+.cache/
+episodes/*/**/_cache/
+
+# Video files
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.avi
+*.m4v
+*.flv
+*.wmv
+
+# Image files
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
+*.bmp
+*.tiff
+*.tif
+*.heic
+*.avif
+*.psd
+
+# Audio files
+*.wav
+*.mp3
+*.m4a
+*.flac
+*.aac
+*.ogg
+*.opus
+*.aiff
+
+# Large binary assets, 3D models & archives
+*.npz
+*.npy
+*.blend
+*.blend1
+*.glb
+*.gltf
+*.fbx
+*.obj
+*.hdr
+*.exr
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+*.rar
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# OS, logs, Python & scratch
+.DS_Store
+Thumbs.db
+*.log
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+research/**/scratch/

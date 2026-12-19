@@ -1,0 +1,54 @@
+{
+  "pack_id": "ep03-happy-rain",
+  "episode_code": "EP. 03",
+  "pack_code": "PACK #03",
+  "title": "Stop Saying Happy (A1 -> C1) — Rainy Noir Bus Stop Edition",
+  "base_word": "HAPPY",
+  "cards": [
+    {
+      "beat_key": "a1",
+      "level": "A1",
+      "phrase": "happy",
+      "phonetic": "/ˈhæpi/",
+      "part_of_speech": "adjective",
+      "meaning": "Feeling good or pleased",
+      "example": "I'm happy."
+    },
+    {
+      "beat_key": "a2",
+      "level": "A2",
+      "phrase": "delighted",
+      "phonetic": "/dɪˈlaɪtɪd/",
+      "part_of_speech": "adjective",
+      "meaning": "Warmly and genuinely pleased",
+      "example": "I'm delighted!"
+    },
+    {
+      "beat_key": "b1",
+      "level": "B1",
+      "phrase": "thrilled",
+      "phonetic": "/θrɪld/",
+      "part_of_speech": "adjective",
+      "meaning": "Extremely happy and excited at the same time",
+      "example": "I'm thrilled!"
+    },
+    {
+      "beat_key": "b2",
+      "level": "B2",
+      "phrase": "ecstatic",
+      "phonetic": "/ɪkˈstætɪk/",
+      "part_of_speech": "adjective",
+      "meaning": "Overwhelmed with electric, unstoppable joy",
+      "example": "I'm literally ecstatic right now!"
+    },
+    {
+      "beat_key": "c1",
+      "level": "C1",
+      "phrase": "over the moon",
+      "phonetic": "/ˌoʊvər ðə ˈmuːn/",
+      "part_of_speech": "idiom",
+      "meaning": "Wildly happy about amazing news",
+      "example": "I'm over the moon — is this even real life?!"
+    }
+  ]
+}

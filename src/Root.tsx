@@ -1,0 +1,65 @@
+import React from "react";
+import { Composition } from "remotion";
+import { VIDEO_SPEC } from "../config/channel";
+import type { EpisodeRenderProps } from "./engine/types";
+import { EP01_TIRED_FRAMES, Ep01Tired } from "./episodes/ep01-tired/Ep01Tired";
+import {
+  EP01_TIRED_BEACH_FRAMES,
+  Ep01TiredBeach,
+} from "./episodes/ep01-tired-beach/Ep01TiredBeach";
+import {
+  EP02_ANGRY_ZEN_FRAMES,
+  Ep02AngryZen,
+} from "./episodes/ep02-angry-zen/Ep02AngryZen";
+import {
+  EP03_HAPPY_RAIN_FRAMES,
+  Ep03HappyRain,
+} from "./episodes/ep03-happy-rain/Ep03HappyRain";
+
+const DEFAULT_PROPS: EpisodeRenderProps = {
+  safeZone: "off",
+  subtitles: true,
+};
+
+export const RemotionRoot: React.FC = () => {
+  return (
+    <>
+      <Composition
+        id="Ep01Tired"
+        component={Ep01Tired}
+        durationInFrames={EP01_TIRED_FRAMES}
+        fps={VIDEO_SPEC.fps}
+        width={VIDEO_SPEC.width}
+        height={VIDEO_SPEC.height}
+        defaultProps={DEFAULT_PROPS}
+      />
+      <Composition
+        id="Ep01TiredBeach"
+        component={Ep01TiredBeach}
+        durationInFrames={EP01_TIRED_BEACH_FRAMES}
+        fps={VIDEO_SPEC.fps}
+        width={VIDEO_SPEC.width}
+        height={VIDEO_SPEC.height}
+        defaultProps={DEFAULT_PROPS}
+      />
+      <Composition
+        id="Ep02AngryZen"
+        component={Ep02AngryZen}
+        durationInFrames={EP02_ANGRY_ZEN_FRAMES}
+        fps={VIDEO_SPEC.fps}
+        width={VIDEO_SPEC.width}
+        height={VIDEO_SPEC.height}
+        defaultProps={DEFAULT_PROPS}
+      />
+      <Composition
+        id="Ep03HappyRain"
+        component={Ep03HappyRain}
+        durationInFrames={EP03_HAPPY_RAIN_FRAMES}
+        fps={VIDEO_SPEC.fps}
+        width={VIDEO_SPEC.width}
+        height={VIDEO_SPEC.height}
+        defaultProps={DEFAULT_PROPS}
+      />
+    </>
+  );
+};

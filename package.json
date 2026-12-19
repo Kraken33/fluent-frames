@@ -1,0 +1,33 @@
+{
+  "name": "en-animated-shorts",
+  "version": "1.0.0",
+  "private": true,
+  "description": "English A1-to-C1 2.5D animated vocabulary Shorts platform (Three.js + Remotion) with auto-exported visual flashcard packs",
+  "scripts": {
+    "studio": "npx remotion studio src/index.ts",
+    "stills": "node scripts/stills.mjs",
+    "render": "node scripts/render.mjs",
+    "export-pack": "python3 scripts/export_app_pack.py",
+    "typecheck": "tsc --noEmit",
+    "qa": "python3 scripts/qa.py"
+  },
+  "dependencies": {
+    "@react-three/fiber": "^9.7.0",
+    "@react-three/postprocessing": "^3.0.4",
+    "@remotion/bundler": "4.0.548",
+    "@remotion/cli": "4.0.548",
+    "@remotion/renderer": "4.0.548",
+    "@remotion/three": "4.0.548",
+    "postprocessing": "^6.37.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "remotion": "4.0.548",
+    "three": "^0.175.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/three": "^0.175.0",
+    "plinkfx": "^0.3.0",
+    "typescript": "^5.8.0"
+  }
+}

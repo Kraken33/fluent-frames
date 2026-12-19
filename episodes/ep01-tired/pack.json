@@ -1,0 +1,54 @@
+{
+  "pack_id": "pack_01_tired",
+  "episode_code": "EP. 01",
+  "pack_code": "PACK #01",
+  "title": "Stop Saying 'Tired' (A1 to C1)",
+  "base_word": "TIRED",
+  "cards": [
+    {
+      "beat_key": "a1",
+      "level": "A1",
+      "phrase": "tired",
+      "phonetic": "/ˈtaɪərd/",
+      "part_of_speech": "adjective",
+      "meaning": "Needing rest or sleep",
+      "example": "I'm tired."
+    },
+    {
+      "beat_key": "a2",
+      "level": "A2",
+      "phrase": "exhausted",
+      "phonetic": "/ɪɡˈzɔːstɪd/",
+      "part_of_speech": "adjective",
+      "meaning": "Extremely tired; energy almost gone",
+      "example": "I'm exhausted."
+    },
+    {
+      "beat_key": "b1",
+      "level": "B1",
+      "phrase": "drained",
+      "phonetic": "/dreɪnd/",
+      "part_of_speech": "adjective",
+      "meaning": "Mentally or emotionally emptied",
+      "example": "That meeting completely drained me."
+    },
+    {
+      "beat_key": "b2",
+      "level": "B2",
+      "phrase": "running on fumes",
+      "phonetic": "/ˈrʌnɪŋ ɒn fjuːmz/",
+      "part_of_speech": "idiom",
+      "meaning": "Barely keeping going with zero energy left",
+      "example": "I'm running on fumes right now."
+    },
+    {
+      "beat_key": "c1",
+      "level": "C1",
+      "phrase": "dead on my feet",
+      "phonetic": "/dɛd ɒn maɪ fiːt/",
+      "part_of_speech": "idiom",
+      "meaning": "So exhausted you can barely stay upright",
+      "example": "I'm dead on my feet — one more email and I'm quitting."
+    }
+  ]
+}
