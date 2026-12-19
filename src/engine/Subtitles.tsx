@@ -10,6 +10,11 @@ export type SubtitleMaskRange = {
   label?: string;
 };
 
+export type SubtitleHideRange = {
+  startSec: number;
+  endSec: number;
+};
+
 type Props = {
   words: WordTiming[];
   maxWordsPerLine?: number;
@@ -19,6 +24,10 @@ type Props = {
   fontSize?: number;
   /** Optional time ranges that replace overlapping words with an animated redacted block */
   maskRanges?: SubtitleMaskRange[];
+  /** Optional timestamp (seconds) before which subtitles stay hidden (clean handoff from inline TopicSlotHook) */
+  startAfterSec?: number;
+  /** Optional time ranges during which subtitles stay completely hidden */
+  hideRanges?: SubtitleHideRange[];
 };
 
 type Chunk = {
@@ -79,6 +88,8 @@ export const Subtitles: React.FC<Props> = ({
   uppercase,
   fontSize,
   maskRanges,
+  startAfterSec,
+  hideRanges,
 }) => {
   const frame = useCurrentFrame();
   const { fps, width, height } = useVideoConfig();
@@ -90,10 +101,21 @@ export const Subtitles: React.FC<Props> = ({
   const effUppercase = uppercase ?? !isLandscape;
   const effFontSize = fontSize ?? (isLandscape ? 42 : 58);
 
-  const chunks = useMemo(
-    () => groupWords(words, effMaxWords, effMaxChars),
-    [words, effMaxWords, effMaxChars]
+  const visibleWords = useMemo(
+    () =>
+      startAfterSec !== undefined
+        ? words.filter((w) => w.s >= startAfterSec - 0.08)
+        : words,
+    [words, startAfterSec]
   );
+
+  const chunks = useMemo(
+    () => groupWords(visibleWords, effMaxWords, effMaxChars),
+    [visibleWords, effMaxWords, effMaxChars]
+  );
+
+  if (startAfterSec !== undefined && t < startAfterSec) return null;
+  if (hideRanges?.some((r) => t >= r.startSec && t < r.endSec)) return null;
 
   const activeChunk = chunks.find((c) => t >= c.start - 0.04 && t <= c.end + 0.14);
   const activeMaskRange =

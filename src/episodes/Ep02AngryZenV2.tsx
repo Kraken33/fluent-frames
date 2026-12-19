@@ -16,7 +16,6 @@ import { applyKlausWorldShader, setKlausMood, type KlausMood } from "../engine/k
 import {
   applyCamPose,
   bulletTimeClock,
-  crashZoomPunch,
   handheld,
   hitStopClock,
   jumpCutPunchIn,
@@ -371,31 +370,47 @@ const HandheldPhoneProp: React.FC<{
   );
 };
 
+const HOOK_ZOOM_START = 1.85;
+const HOOK_ZOOM_END = 2.75;
+
 function getCamPose(t: number, phase: V2Phase): CamPose {
   if (phase === "hook") {
-    // Bright open sunlit Zen Garden visible from Frame 0 behind TopicSlotHook;
-    // fires crashZoomPunch right at LOCK_TIME (1.40s) into crisp 3/4 framing!
-    const punch = crashZoomPunch(t - T.hook_lock, 3.06, 2.50, {
-      mode: "elastic",
-      windupDur: 0.14,
-      rushDur: 0.26,
-      shakeAmp: 0.018,
-    });
-    const postDrift = smoothstep(rangeP(t, T.hook_lock + 0.55, T.a1_start));
-    const az = lerp(-0.22, 0.16, postDrift);
-    const lookX = lerp(0.0, -0.06, postDrift);
-    const lookY = 1.44;
-    const lookZ = -0.32;
-    const dist = punch.distance;
-    const hh = handheld(t, 0.008, 0.9);
+    // Close-up phone-selfie opening (0.00-1.85s, face 100% clear) -> smooth cubic pull-back
+    // revealing the full sunlit 3D Zen Garden right as "Level 6 doesn't even yell" hands off to A1!
+    const rawZ = rangeP(t, HOOK_ZOOM_START, HOOK_ZOOM_END);
+    const zoomP =
+      rawZ < 0.5 ? 4 * rawZ * rawZ * rawZ : 1 - Math.pow(-2 * rawZ + 2, 3) / 2;
+    const swayFade = 1 - zoomP;
+    const swayX = Math.sin(t * 2.4) * 0.028 * swayFade;
+    const swayY = Math.cos(t * 1.9) * 0.014 * swayFade;
+
+    // Subtle micro-breath on LOCK_TIME (1.40s) so the lock feels tactile without clipping the close-up
+    const lockAge = t - T.hook_lock;
+    const lockPulse =
+      lockAge > 0 && lockAge < 0.42
+        ? Math.sin((lockAge / 0.42) * Math.PI) * 0.035 * swayFade
+        : 0;
+
+    const driftP = smoothstep(rangeP(t, HOOK_ZOOM_END, T.a1_start));
+    const widePos: [number, number, number] = [
+      lerp(-0.68, -0.44, driftP),
+      lerp(1.54, 1.48, driftP),
+      lerp(2.86, 2.54, driftP),
+    ];
+    const wideLook: [number, number, number] = [lerp(0.02, -0.04, driftP), 1.44, -0.28];
+
     return {
       pos: [
-        lookX + Math.sin(az) * dist + punch.shake[0] + hh[0],
-        lerp(1.52, 1.48, postDrift) + punch.shake[1] + hh[1],
-        lookZ + Math.cos(az) * dist + hh[2],
+        lerp(0.06 + swayX, widePos[0], zoomP),
+        lerp(1.54 + swayY, widePos[1], zoomP),
+        lerp(0.88 - lockPulse, widePos[2], zoomP),
       ],
-      look: [lookX, lookY, lookZ],
-      fov: lerp(47, 45, punch.progress),
+      look: [
+        lerp(0.0, wideLook[0], zoomP),
+        lerp(1.46, wideLook[1], zoomP),
+        lerp(-0.38, wideLook[2], zoomP),
+      ],
+      fov: lerp(52, 46, zoomP),
     };
   }
 
@@ -642,13 +657,8 @@ const SceneContent: React.FC<{ frame: number; fps: number }> = ({ frame, fps }) 
       lLen
   );
 
-  // Moderate DOF blur (cInf: 7 -> 2.0) during Word Picker hook so the bright Zen Garden pops from Frame 0!
-  const hookDofCInf =
-    t < T.hook_lock
-      ? 7.0
-      : t < 1.95
-      ? lerp(7.0, 2.0, smoothstep(rangeP(t, T.hook_lock, 1.95)))
-      : 2.0;
+  // Keep Alex razor-sharp from Frame 0 in close-up phone-selfie framing
+  const hookDofCInf = 2.0;
 
   const speechMood =
     phase === "hook"
@@ -765,8 +775,8 @@ const SceneContent: React.FC<{ frame: number; fps: number }> = ({ frame, fps }) 
     beatLeanIn(t - (T.irl_start + 3.4), 1.5, 1, 0.42)
   );
 
-  // Relaxed Zen shades during opening spin -> expressive eyes from A1 through IRL (so sinister_grin reads crisply!)
-  const activeCard = phase === "hook" && t < T.hook_lock + 0.35 ? shadesCard : zenCard;
+  // Relaxed Zen shades throughout close-up selfie hook -> expressive eyes from A1 through IRL
+  const activeCard = phase === "hook" ? shadesCard : zenCard;
 
   activeCard.update({
     expr,
@@ -1031,6 +1041,95 @@ const VOCAB_BEATS: VocabBeat[] = [
   },
 ];
 
+const SelfieViewfinder: React.FC<{ t: number }> = ({ t }) => {
+  const fadeEnd = HOOK_ZOOM_START + 0.45;
+  if (t >= fadeEnd) return null;
+  const outP = smoothstep(rangeP(t, HOOK_ZOOM_START, fadeEnd));
+  const fadeOut = 1 - outP;
+  const expandScale = 1 + outP * 0.14;
+  const sec = Math.floor(t);
+  const cs = Math.floor((t - sec) * 30);
+  const recBlink = Math.sin(t * 7.5) > -0.25 ? 1 : 0.25;
+  const corner = (pos: React.CSSProperties, borders: React.CSSProperties): React.CSSProperties => ({
+    position: "absolute",
+    width: 42,
+    height: 42,
+    borderColor: "rgba(255, 255, 255, 0.78)",
+    borderStyle: "solid",
+    borderWidth: 0,
+    ...pos,
+    ...borders,
+  });
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        inset: 0,
+        pointerEvents: "none",
+        opacity: fadeOut,
+        transform: `scale(${expandScale.toFixed(4)})`,
+      }}
+    >
+      <div style={corner({ top: 530, left: 48 }, { borderTopWidth: 4.5, borderLeftWidth: 4.5, borderTopLeftRadius: 10 })} />
+      <div style={corner({ top: 530, right: 48 }, { borderTopWidth: 4.5, borderRightWidth: 4.5, borderTopRightRadius: 10 })} />
+      <div style={corner({ bottom: 260, left: 48 }, { borderBottomWidth: 4.5, borderLeftWidth: 4.5, borderBottomLeftRadius: 10 })} />
+      <div style={corner({ bottom: 260, right: 48 }, { borderBottomWidth: 4.5, borderRightWidth: 4.5, borderBottomRightRadius: 10 })} />
+
+      <div
+        style={{
+          position: "absolute",
+          top: 550,
+          left: 72,
+          display: "flex",
+          alignItems: "center",
+          gap: 10,
+          padding: "7px 16px",
+          borderRadius: 999,
+          backgroundColor: "rgba(12, 18, 30, 0.62)",
+          border: "1.5px solid rgba(255,255,255,0.26)",
+          fontFamily: "system-ui, -apple-system, sans-serif",
+          fontWeight: 800,
+          fontSize: 21,
+          letterSpacing: "0.08em",
+          color: "#ffffff",
+        }}
+      >
+        <span
+          style={{
+            width: 13,
+            height: 13,
+            borderRadius: "50%",
+            backgroundColor: "#ef4444",
+            boxShadow: "0 0 10px #ef4444",
+            opacity: recBlink,
+            display: "inline-block",
+          }}
+        />
+        <span>REC 00:0{sec}:{String(cs).padStart(2, "0")}</span>
+      </div>
+
+      <div
+        style={{
+          position: "absolute",
+          top: 550,
+          right: 72,
+          padding: "7px 14px",
+          borderRadius: 999,
+          backgroundColor: "rgba(12, 18, 30, 0.54)",
+          border: "1.5px solid rgba(255,255,255,0.24)",
+          fontFamily: "system-ui, -apple-system, sans-serif",
+          fontWeight: 800,
+          fontSize: 19,
+          color: "#ffe24a",
+        }}
+      >
+        FRONT CAM • 1x
+      </div>
+    </div>
+  );
+};
+
 export const Ep02AngryZenV2: React.FC<EpisodeRenderProps> = ({
   safeZone = "off",
   subtitles = true,
@@ -1056,13 +1155,13 @@ export const Ep02AngryZenV2: React.FC<EpisodeRenderProps> = ({
           toneMapping: THREE.ACESFilmicToneMapping,
           toneMappingExposure: 1.08,
         }}
-        camera={{ fov: 46, near: 0.1, far: 60, position: [-0.65, 1.52, 2.74] }}
+        camera={{ fov: 52, near: 0.1, far: 60, position: [0.06, 1.54, 0.88] }}
       >
         <SceneContent frame={frame} fps={fps} />
       </ThreeCanvas>
 
-      {/* Editorial Frosted-Glass Word Picker Hook (0.00 - 1.95s) over bright sunlit 3D Zen Garden */}
-      <TopicSlotHook targetId="angry" heroCfg={ALEX_ZEN_CFG} />
+      {/* Subtle phone-recording front-cam viewfinder corners during close-up opening (0.00 - 2.30s) */}
+      <SelfieViewfinder t={t} />
 
       {/* 6-Tier CEFR + IRL Ladder, Spotlight Cards, Unlocked IRL Card & Silent End Prompt */}
       <VocabHud
@@ -1092,12 +1191,21 @@ export const Ep02AngryZenV2: React.FC<EpisodeRenderProps> = ({
         }}
       />
 
-      {/* Kinetic Subtitles with Redacted [ ████████ ] Pre-Reveal Tease (aligned to "four-word native weapon...") */}
+      {/* Inline Subtitle-Zone Word Spinner (0.00 - 1.94s, hands off seamlessly into Subtitles at same Y) */}
+      <TopicSlotHook
+        targetId="angry"
+        leadInText="STOP SAYING THIS WORD..."
+        exitStart={1.80}
+        exitDur={0.14}
+      />
+
+      {/* Kinetic Subtitles starting cleanly after inline spinner handoff + Redacted Tease */}
       {subtitles && (
         <Subtitles
           words={WORDS}
           position="bottom"
           maxWordsPerLine={4}
+          startAfterSec={1.92}
           maskRanges={[
             {
               startSec: 58.01,

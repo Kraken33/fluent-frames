@@ -457,8 +457,14 @@ export const RetentionV2Preview: React.FC<EpisodeRenderProps> = ({
       {/* Expressive Hero in Center Portrait Zone (y ~ 34%..68%) */}
       <HeroCanvasPortrait phase={phase} t={t} />
 
-      {/* 1. Sleek Frosted-Glass Vertical Word Picker Hook (0.00 - 1.95s) */}
-      <TopicSlotHook targetId="hungry" heroCfg={ALEX_KITCHEN_CFG} />
+      {/* 1. Inline Subtitle-Zone Word Spinner Hook (0.00 - 1.95s) */}
+      <TopicSlotHook
+        targetId="hungry"
+        heroCfg={ALEX_KITCHEN_CFG}
+        leadInText="STOP SAYING THIS WORD..."
+        exitStart={1.82}
+        exitDur={0.14}
+      />
 
       {/* 2. 6-Tier VocabHud (A1->C1 + IRL 🔒) + Unlocked IRL Card + Silent End Prompt */}
       <VocabHud
@@ -494,6 +500,7 @@ export const RetentionV2Preview: React.FC<EpisodeRenderProps> = ({
           words={PREVIEW_WORDS}
           position="bottom"
           maxWordsPerLine={4}
+          startAfterSec={1.92}
           maskRanges={[
             {
               startSec: 55.0,
