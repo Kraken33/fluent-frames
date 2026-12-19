@@ -81,3 +81,30 @@ export const CHANNEL_META = {
   brand: "LEVEL UP ENGLISH",
   style: "2D expressive characters in Klaus 2.5D worlds",
 } as const;
+
+/**
+ * Retention Format v2 ("Word Picker + A1 -> C1 -> IRL") defaults.
+ * Backwards-compatible alongside legacy 5-tier episodes (ep01-ep03).
+ */
+export const RETENTION_V2 = {
+  /** Target runtime window in seconds (strict hard floor > 60s for TikTok Creator Rewards) */
+  targetDurationRangeSec: [63, 68],
+  /** Calibrated to ~2.65 wps gross with 0.18s silence clamping */
+  targetWordCountRange: [168, 178],
+  /** Inter-word silence clamp threshold passed via build_voice_elevenlabs.py --clamp-gaps */
+  clampGapsSec: 0.18,
+  /** 0-1.95s editorial frosted-glass Word Picker + 1.45-3.15s macro-loop handoff (voice at 0.05s, <=4 words before 1.40s lock) */
+  hookDurationSec: 3.15,
+  /** Maximum timestamp (seconds) by which the first new vocab tier (A2) must land (~8.15s target) */
+  firstNewVocabMaxSec: 8.5,
+  /** Mid-video concrete real-world stakes pivot window (never generic "wait till the end") */
+  midPivotWindowSec: [29, 34],
+  /** 3.5s redacted "[ ████████ ]" tease window before the ~90% reveal */
+  redactedTeaseWindowSec: [55, 58.5],
+  /** Cultural/real-life native bonus tier label (never cannibalizing C1 synonyms) */
+  bonusTierLabel: "IRL",
+  /** Zero spoken subscribe/like CTA; silent safe-zone prompt pill in final 3s + hard cut with 0ms dead tail */
+  spokenOutroCta: false,
+  /** 5 CEFR cards (A1-C1) + 1 bonus IRL card (5-card legacy packs remain supported) */
+  packCardCount: 6,
+} as const;

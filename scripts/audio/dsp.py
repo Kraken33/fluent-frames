@@ -425,3 +425,387 @@ def plinkfx_check(target, cat=None):
         return json.loads(res.stdout)
     except Exception:
         return {"exit_code": res.returncode, "stdout": res.stdout, "stderr": res.stderr}
+
+
+# ---------------------------------------------------------------- Retention v2 editorial SFX
+def eval_reel_pos(
+    t,
+    total_steps=22,
+    spin_dur=1.05,
+    wobble_dur=0.35,
+    overshoot=0.34,
+    decel_power=3.5,
+    wobble_decay=9.5,
+    wobble_freq=2.5,
+):
+    """
+    Exact closed-form vertical word-picker reel position matching `config/topicReel.ts`:
+      - t <= 0: 0.0
+      - t < spin_dur: (total_steps + overshoot) * (1 - (1 - u)^decel_power)
+      - t < spin_dur + wobble_dur: total_steps + overshoot * exp(-wobble_decay * u) * cos(wobble_freq * pi * u)
+      - t >= spin_dur + wobble_dur: float(total_steps)
+    """
+    t = float(t)
+    if t <= 0.0:
+        return 0.0
+    if t < spin_dur:
+        u = t / spin_dur
+        return float((total_steps + overshoot) * (1.0 - (1.0 - u) ** decel_power))
+    if t < spin_dur + wobble_dur:
+        u = (t - spin_dur) / wobble_dur
+        return float(total_steps + overshoot * np.exp(-wobble_decay * u) * np.cos(wobble_freq * np.pi * u))
+    return float(total_steps)
+
+
+def detect_reel_crossings(
+    total_steps=22,
+    spin_dur=1.05,
+    wobble_dur=0.35,
+    overshoot=0.34,
+    decel_power=3.5,
+    wobble_decay=9.5,
+    wobble_freq=2.5,
+    ctrl_hz=1000,
+):
+    """
+    Sample `eval_reel_pos` at `ctrl_hz` (1 kHz default) and return a list of
+    `(time_sec, direction)` tuples for every integer slot crossing
+    `floor(pos[k]) != floor(pos[k-1])`, where `direction` is `+1` (forward)
+    or `-1` (reverse detent during near-miss wobble).
+    """
+    end_t = float(spin_dur) + float(wobble_dur)
+    n_pts = max(2, int(np.ceil(end_t * ctrl_hz)) + 1)
+    prev_slot = int(np.floor(eval_reel_pos(
+        0.0,
+        total_steps=total_steps,
+        spin_dur=spin_dur,
+        wobble_dur=wobble_dur,
+        overshoot=overshoot,
+        decel_power=decel_power,
+        wobble_decay=wobble_decay,
+        wobble_freq=wobble_freq,
+    )))
+    crossings = []
+    for k in range(1, n_pts):
+        tk = k / float(ctrl_hz)
+        pos = eval_reel_pos(
+            tk,
+            total_steps=total_steps,
+            spin_dur=spin_dur,
+            wobble_dur=wobble_dur,
+            overshoot=overshoot,
+            decel_power=decel_power,
+            wobble_decay=wobble_decay,
+            wobble_freq=wobble_freq,
+        )
+        slot = int(np.floor(pos))
+        if slot != prev_slot:
+            crossings.append((tk, 1 if slot > prev_slot else -1))
+            prev_slot = slot
+    return crossings
+
+
+def _sr_butter_filt(x, kind, freq, sr, order=2):
+    nyq = sr * 0.5
+    if isinstance(freq, (list, tuple)):
+        lo = max(1.0, min(float(freq[0]), nyq * 0.92))
+        hi = max(lo + 1.0, min(float(freq[1]), nyq * 0.95))
+        wn = [lo, hi]
+    else:
+        wn = max(1.0, min(float(freq), nyq * 0.95))
+    sos = signal.butter(order, wn, btype=kind, fs=sr, output="sos")
+    return signal.sosfilt(sos, x, axis=-1)
+
+
+def _add_mono(buf, clip, t_sec, sr, gain=1.0):
+    i0 = int(round(t_sec * sr))
+    a = max(0, i0)
+    b = min(len(buf), i0 + len(clip))
+    if b > a:
+        buf[a:b] += gain * clip[a - i0 : b - i0]
+
+
+def _synth_detent_click(sr, r, pitch_semi=0.0, reverse=False):
+    """Tasteful warm wooden/watch-detent mechanical click (zero harsh casino clack)."""
+    dur = 0.024
+    n = max(16, int(round(dur * sr)))
+    t = np.arange(n, dtype=np.float64) / sr
+    ratio = 2.0 ** (pitch_semi / 12.0)
+
+    # Slight downward micro-glide gives authentic wooden/mechanical body
+    glide = 1.0 + (0.025 if not reverse else 0.015) * np.exp(-t / 0.0020)
+    if reverse:
+        # Slightly darker, damped reverse catch-back click
+        modes = [
+            (740.0 * ratio, 0.52, 0.0042),
+            (1580.0 * ratio, 0.24, 0.0024),
+            (2850.0 * ratio, 0.11, 0.0011),
+        ]
+    else:
+        modes = [
+            (920.0 * ratio, 0.56, 0.0046),
+            (1960.0 * ratio, 0.30, 0.0028),
+            (3480.0 * ratio, 0.16, 0.0013),
+        ]
+
+    body = np.zeros(n, dtype=np.float64)
+    for f0, amp, tau in modes:
+        if f0 >= sr * 0.44:
+            continue
+        ph = TAU * np.cumsum(f0 * glide) / sr
+        body += amp * np.exp(-t / tau) * np.sin(ph)
+
+    # Tight band-passed tactile transient for watch-crown / wood escapement feel
+    raw_n = r.standard_normal(n)
+    burst = raw_n * np.exp(-t / (0.0016 if not reverse else 0.0013))
+    transient = _sr_butter_filt(burst, "bandpass", (1100.0, 4200.0), sr, order=2)
+    t_pk = float(np.max(np.abs(transient))) + 1e-12
+    transient = (transient / t_pk) * (0.20 if not reverse else 0.14)
+
+    y = body + transient
+    # Smooth 0.5ms attack + 3ms tail fade so zero DC step or click
+    a_n = max(2, int(round(0.0005 * sr)))
+    f_n = max(4, int(round(0.0030 * sr)))
+    y[:a_n] *= ramp(a_n)
+    y[-f_n:] *= ramp(f_n)[::-1]
+    pk = float(np.max(np.abs(y))) + 1e-12
+    return y / pk
+
+
+def synth_word_picker_hook(
+    sr=48000,
+    total_steps=22,
+    spin_dur=1.05,
+    wobble_dur=0.35,
+    exit_start=1.65,
+    exit_dur=0.30,
+    overshoot=0.34,
+    seed=42,
+):
+    """
+    Synthesizes the tasteful, tactile editorial Word Picker intro hook (mono float32):
+      - Crisp wooden/watch-detent ticks synced 1:1 to `eval_reel_pos` integer crossings
+        (sampled at 1 kHz, including the reverse detent click on near-miss wobble),
+        with gentle upward pitch inflection on the final 4 spin ticks (0 -> +0.8 -> +1.6 -> +2.5 st).
+      - Warm editorial 2-note glass/marimba harmonic lock chime (D5 + A5) + soft low thump
+        (85 -> 50 Hz) at `lock_time = spin_dur + wobble_dur`, leveled ~-12 dB under voice peak.
+      - Gentle 0.28s filtered airy whoosh at `exit_start` transitioning smoothly into the room.
+    """
+    r = rng(seed)
+    lock_time = float(spin_dur) + float(wobble_dur)
+    whoosh_dur = max(0.16, min(float(exit_dur), 0.28)) if exit_dur >= 0.28 else max(0.14, float(exit_dur))
+    chime_tail = 0.62
+    total_dur = max(lock_time + chime_tail, float(exit_start) + whoosh_dur + 0.08)
+    n_total = max(64, int(round(total_dur * sr)))
+    out = np.zeros(n_total, dtype=np.float64)
+
+    # 1. Mechanical wooden/watch-detent clicks synced to 1 kHz reel crossings
+    crossings = detect_reel_crossings(
+        total_steps=total_steps,
+        spin_dur=spin_dur,
+        wobble_dur=wobble_dur,
+        overshoot=overshoot,
+    )
+    spin_fwd_indices = [idx for idx, (tc, d) in enumerate(crossings) if d > 0 and tc <= spin_dur + 1e-6]
+    final4_map = {}
+    inflections = [0.0, 0.8, 1.6, 2.5]
+    for pos_in_tail, c_idx in enumerate(spin_fwd_indices[-4:]):
+        offset = 4 - len(spin_fwd_indices[-4:])
+        final4_map[c_idx] = inflections[offset + pos_in_tail]
+
+    prev_t = -1.0
+    for idx, (tc, direction) in enumerate(crossings):
+        dt = tc - prev_t if prev_t >= 0.0 else 0.05
+        prev_t = tc
+        if direction < 0:
+            # Subtle reverse detent click during near-miss wobble
+            pitch = -1.4 + float(r.uniform(-0.15, 0.15))
+            click = _synth_detent_click(sr, r, pitch_semi=pitch, reverse=True)
+            gain = 0.115
+        elif tc > spin_dur + 1e-6:
+            # Feather-light settle click as wobble returns across integer boundary
+            pitch = 0.5 + float(r.uniform(-0.12, 0.12))
+            click = _synth_detent_click(sr, r, pitch_semi=pitch, reverse=False)
+            gain = 0.075
+        else:
+            if idx in final4_map:
+                pitch = final4_map[idx]
+                density_scale = 1.0
+            else:
+                pitch = float(r.uniform(-0.18, 0.18))
+                # Soften rapid early spin ticks so fast wheel purrs cleanly without buildup
+                density_scale = 0.44 + 0.56 * float(np.clip(dt / 0.055, 0.0, 1.0))
+            click = _synth_detent_click(sr, r, pitch_semi=pitch, reverse=False)
+            gain = 0.165 * density_scale
+        _add_mono(out, click, tc, sr, gain=gain)
+
+    # 2. Warm editorial 2-note glass/marimba harmonic lock chime (D5 + A5) + soft low thump
+    chime_n = max(32, int(round(chime_tail * sr)))
+    tc_arr = np.arange(chime_n, dtype=np.float64) / sr
+    chime = np.zeros(chime_n, dtype=np.float64)
+    for note_off, freq, weight, decay_tau in (
+        (0.000, 587.33, 0.62, 0.165),  # D5
+        (0.032, 880.00, 0.48, 0.150),  # A5 (warm open fifth)
+    ):
+        i0 = int(round(note_off * sr))
+        if i0 >= chime_n:
+            continue
+        tn = tc_arr[: chime_n - i0]
+        atk = np.minimum(1.0, tn / 0.0055)
+        atk = 0.5 - 0.5 * np.cos(np.pi * atk)
+        # Warm marimba/glass partial structure (clean fundamental, gentle 2nd, soft 4th bar mode)
+        sig = (
+            1.00 * np.sin(TAU * freq * tn) * np.exp(-tn / decay_tau)
+            + 0.15 * np.sin(TAU * (freq * 2.0) * tn) * np.exp(-tn / 0.060)
+            + 0.045 * np.sin(TAU * (freq * 3.98) * tn) * np.exp(-tn / 0.022)
+        )
+        chime[i0:] += weight * atk * sig
+
+    chime = _sr_butter_filt(chime, "lowpass", 5600.0, sr, order=2)
+    c_fade = max(8, int(round(0.035 * sr)))
+    chime[-c_fade:] *= ramp(c_fade)[::-1]
+    c_pk = float(np.max(np.abs(chime))) + 1e-12
+    chime = chime / c_pk
+
+    # Subtle warm low thump (85 -> 50 Hz) anchoring the tile lock
+    thump_n = max(16, int(round(0.14 * sr)))
+    tt_arr = np.arange(thump_n, dtype=np.float64) / sr
+    f_thump = 50.0 + 35.0 * np.exp(-tt_arr / 0.024)
+    ph_thump = TAU * np.cumsum(f_thump) / sr
+    atk_t = np.minimum(1.0, tt_arr / 0.003)
+    thump = np.sin(ph_thump) * atk_t * np.exp(-tt_arr / 0.040)
+    thump = _sr_butter_filt(thump, "lowpass", 220.0, sr, order=2)
+    thump /= float(np.max(np.abs(thump))) + 1e-12
+
+    # Leveled ~-12 dB relative to voice peak (~0.85-0.95) so Frame-0 voice stays crystal clear
+    _add_mono(out, chime, lock_time, sr, gain=0.22)
+    _add_mono(out, thump, lock_time, sr, gain=0.14)
+
+    # 3. Gentle airy whoosh at exit_start (0.28s colored-noise sweep into room ambience)
+    wn = max(32, int(round(whoosh_dur * sr)))
+    tw = np.arange(wn, dtype=np.float64) / sr
+    u = tw / max(whoosh_dur, 1e-6)
+    # Pink-ish noise generated at requested sr
+    X = np.fft.rfft(r.standard_normal(wn))
+    freqs = np.maximum(np.fft.rfftfreq(wn, 1.0 / sr), 30.0)
+    X *= freqs ** (-1.15 / 2.0)
+    base_noise = np.fft.irfft(X, wn)
+    base_noise /= float(np.std(base_noise)) + 1e-12
+
+    # Smooth low-to-air spectral sweep via dual band crossfade (zero zipper noise)
+    low_band = _sr_butter_filt(base_noise, "bandpass", (280.0, 1150.0), sr, order=2)
+    high_band = _sr_butter_filt(base_noise, "bandpass", (850.0, 3200.0), sr, order=2)
+    sweep_mix = (1.0 - u) * low_band + u * high_band
+    w_env = (np.sin(np.pi * np.clip(u, 0.0, 1.0)) ** 1.35) * np.exp(-0.45 * u)
+    whoosh = sweep_mix * w_env
+    w_pk = float(np.max(np.abs(whoosh))) + 1e-12
+    whoosh /= w_pk
+    _add_mono(out, whoosh, float(exit_start), sr, gain=0.13)
+
+    # Clean DC removal + edge fades + safe headroom ceiling
+    out = _sr_butter_filt(out, "highpass", 32.0, sr, order=2)
+    fi = min(n_total // 8, max(4, int(round(0.002 * sr))))
+    fo = min(n_total // 4, max(8, int(round(0.015 * sr))))
+    out[:fi] *= ramp(fi)
+    out[-fo:] *= ramp(fo)[::-1]
+
+    pk = float(np.max(np.abs(out)))
+    if pk > 0.45:
+        out *= 0.45 / pk
+    return out.astype(np.float32)
+
+
+def synth_tactile_stop(sr=48000, dur=0.22):
+    """
+    Subtle vinyl/tape micro-stop for the mid-video stakes pivot (~30s).
+    Warm damped pitch-brake + soft mechanical relay settle (mono float32, no cartoon scratch).
+    """
+    dur = max(0.08, float(dur))
+    n = max(32, int(round(dur * sr)))
+    t = np.arange(n, dtype=np.float64) / sr
+    r = rng(3031)
+
+    brake_dur = dur * 0.76
+    u = np.clip(t / max(brake_dur, 1e-6), 0.0, 1.0)
+    speed = 0.08 + 0.92 * ((1.0 - u) ** 2.4)
+
+    # Warm muted chordal tape carrier decelerating smoothly
+    carrier = np.zeros(n, dtype=np.float64)
+    for f0, amp in ((196.0, 0.55), (293.66, 0.36), (392.0, 0.22)):
+        ph = TAU * np.cumsum(f0 * speed) / sr
+        carrier += amp * np.sin(ph)
+
+    # Subtle filtered vinyl/tape friction texture following the brake
+    noise = _sr_butter_filt(r.standard_normal(n), "bandpass", (420.0, 2200.0), sr, order=2)
+    noise /= float(np.std(noise)) + 1e-12
+    brake_env = np.minimum(1.0, t / 0.006) * ((1.0 - u) ** 1.15)
+    tape_sig = (carrier + 0.16 * noise) * brake_env
+    tape_sig = _sr_butter_filt(tape_sig, "lowpass", 2400.0, sr, order=2)
+
+    # Soft mechanical stop thud right where the reel halts
+    stop_t = brake_dur * 0.88
+    thud_n = max(16, int(round(0.055 * sr)))
+    tt_arr = np.arange(thud_n, dtype=np.float64) / sr
+    f_thud = 52.0 + 68.0 * np.exp(-tt_arr / 0.012)
+    thud = np.sin(TAU * np.cumsum(f_thud) / sr) * np.minimum(1.0, tt_arr / 0.002) * np.exp(-tt_arr / 0.018)
+    thud = _sr_butter_filt(thud, "lowpass", 320.0, sr, order=2)
+    thud /= float(np.max(np.abs(thud))) + 1e-12
+
+    out = tape_sig.copy()
+    _add_mono(out, thud, stop_t, sr, gain=0.45)
+
+    out = _sr_butter_filt(out, "highpass", 35.0, sr, order=2)
+    fi = min(n // 8, max(4, int(round(0.004 * sr))))
+    fo = min(n // 3, max(8, int(round(0.025 * sr))))
+    out[:fi] *= ramp(fi)
+    out[-fo:] *= ramp(fo)[::-1]
+
+    pk = float(np.max(np.abs(out))) + 1e-12
+    out = out * (0.55 / pk)
+    return out.astype(np.float32)
+
+
+def synth_unlock_chime(sr=48000, dur=0.55):
+    """
+    Clean crystalline unlock chord for the Level 6 `IRL` reveal (~58.5s).
+    Subtle tactile latch release + rolled warm D-major-9 crystalline shimmer (mono float32).
+    """
+    dur = max(0.25, float(dur))
+    n = max(64, int(round(dur * sr)))
+    t = np.arange(n, dtype=np.float64) / sr
+    r = rng(6061)
+    out = np.zeros(n, dtype=np.float64)
+
+    # Subtle tactile latch click at t=0 signaling the lock popping open
+    latch = _synth_detent_click(sr, r, pitch_semi=2.0, reverse=False)
+    _add_mono(out, latch, 0.0, sr, gain=0.22)
+
+    # Rolled crystalline D-add9 unlock chord (D5 -> F#5 -> A5 -> airy E6)
+    notes = (
+        (0.008, 587.33, 0.56, 0.175),   # D5
+        (0.048, 739.99, 0.48, 0.165),   # F#5
+        (0.088, 880.00, 0.44, 0.155),   # A5
+        (0.128, 1318.51, 0.22, 0.125),  # E6 crystalline sparkle
+    )
+    for onset, freq, weight, tau in notes:
+        i0 = int(round(onset * sr))
+        if i0 >= n:
+            continue
+        tn = t[: n - i0]
+        atk = np.minimum(1.0, tn / 0.006)
+        atk = 0.5 - 0.5 * np.cos(np.pi * atk)
+        sig = (
+            1.00 * np.sin(TAU * freq * tn) * np.exp(-tn / tau)
+            + 0.18 * np.sin(TAU * (freq * 2.0) * tn) * np.exp(-tn / (tau * 0.45))
+            + 0.04 * np.sin(TAU * (freq * 2.756) * tn) * np.exp(-tn / 0.024)
+        )
+        out[i0:] += weight * atk * sig
+
+    out = _sr_butter_filt(out, "lowpass", 7200.0, sr, order=2)
+    out = _sr_butter_filt(out, "highpass", 40.0, sr, order=2)
+    fo = min(n // 3, max(16, int(round(0.040 * sr))))
+    out[-fo:] *= ramp(fo)[::-1]
+
+    pk = float(np.max(np.abs(out))) + 1e-12
+    out = out * (0.62 / pk)
+    return out.astype(np.float32)

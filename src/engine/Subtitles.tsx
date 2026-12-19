@@ -3,6 +3,13 @@ import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "remotion";
 import { SAFE_ZONES } from "../../config/channel";
 import type { WordTiming } from "./types";
 
+export type SubtitleMaskRange = {
+  startSec: number;
+  endSec: number;
+  /** Optional custom redacted block text (defaults to "████████") */
+  label?: string;
+};
+
 type Props = {
   words: WordTiming[];
   maxWordsPerLine?: number;
@@ -10,6 +17,8 @@ type Props = {
   position?: "bottom" | "top" | "center";
   uppercase?: boolean;
   fontSize?: number;
+  /** Optional time ranges that replace overlapping words with an animated redacted block */
+  maskRanges?: SubtitleMaskRange[];
 };
 
 type Chunk = {
@@ -69,6 +78,7 @@ export const Subtitles: React.FC<Props> = ({
   position = "bottom",
   uppercase,
   fontSize,
+  maskRanges,
 }) => {
   const frame = useCurrentFrame();
   const { fps, width, height } = useVideoConfig();
@@ -86,10 +96,55 @@ export const Subtitles: React.FC<Props> = ({
   );
 
   const activeChunk = chunks.find((c) => t >= c.start - 0.04 && t <= c.end + 0.14);
-  if (!activeChunk) return null;
+  const activeMaskRange =
+    maskRanges?.find((r) => t >= r.startSec && t <= r.endSec) ?? null;
 
-  const popProgress = Math.min(1, Math.max(0, (t - activeChunk.start) / 0.08));
+  if (!activeChunk && !activeMaskRange) return null;
+
+  const popStart = activeChunk
+    ? activeChunk.start
+    : activeMaskRange?.startSec ?? t;
+  const popProgress = Math.min(1, Math.max(0, (t - popStart) / 0.08));
   const scale = isLandscape ? 1 : 0.94 + 0.06 * popProgress;
+
+  // Collapse consecutive words overlapping the same maskRange into a single sleek redacted block
+  type RenderToken =
+    | { kind: "word"; item: WordTiming; key: string }
+    | { kind: "mask"; label: string; key: string };
+
+  const tokens: RenderToken[] = [];
+  if (activeChunk) {
+    let lastMaskRef: SubtitleMaskRange | null = null;
+    for (let i = 0; i < activeChunk.words.length; i++) {
+      const item = activeChunk.words[i];
+      const matchedMask =
+        maskRanges?.find(
+          (r) => item.e > r.startSec && item.s < r.endSec
+        ) ?? null;
+      if (matchedMask) {
+        if (matchedMask !== lastMaskRef) {
+          tokens.push({
+            kind: "mask",
+            label: matchedMask.label ?? "████████",
+            key: `mask-${matchedMask.startSec}-${i}`,
+          });
+          lastMaskRef = matchedMask;
+        }
+      } else {
+        lastMaskRef = null;
+        tokens.push({ kind: "word", item, key: `${item.s}-${i}` });
+      }
+    }
+  } else if (activeMaskRange) {
+    tokens.push({
+      kind: "mask",
+      label: activeMaskRange.label ?? "████████",
+      key: `mask-solo-${activeMaskRange.startSec}`,
+    });
+  }
+
+  const redactPulse = 0.5 + 0.5 * Math.sin(t * 7.5);
+  const redactShimmerPct = ((t * 95) % 160) - 30;
 
   return (
     <AbsoluteFill
@@ -138,7 +193,42 @@ export const Subtitles: React.FC<Props> = ({
           gap: isLandscape ? "2px 12px" : "6px 12px",
         }}
       >
-        {activeChunk.words.map((item, idx) => {
+        {tokens.map((tok) => {
+          if (tok.kind === "mask") {
+            return (
+              <span
+                key={tok.key}
+                style={{
+                  position: "relative",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  padding: "4px 20px",
+                  borderRadius: 14,
+                  background: `linear-gradient(110deg, rgba(16, 20, 34, 0.94) ${Math.max(
+                    0,
+                    redactShimmerPct - 24
+                  ).toFixed(0)}%, rgba(255, 212, 92, 0.24) ${redactShimmerPct.toFixed(
+                    0
+                  )}%, rgba(16, 20, 34, 0.94) ${Math.min(
+                    100,
+                    redactShimmerPct + 24
+                  ).toFixed(0)}%)`,
+                  border: "2.5px solid rgba(255, 216, 92, 0.88)",
+                  color: `rgba(255, 224, 118, ${(0.84 + 0.16 * redactPulse).toFixed(3)})`,
+                  letterSpacing: "0.08em",
+                  transform: `scale(${(1 + 0.025 * redactPulse).toFixed(4)})`,
+                  WebkitTextStroke: "0px transparent",
+                  textShadow: "0 0 14px rgba(255, 212, 74, 0.45)",
+                  boxShadow:
+                    "0 6px 0 #0b0a0e, 0 0 22px rgba(255, 206, 72, 0.35)",
+                }}
+              >
+                {tok.label}
+              </span>
+            );
+          }
+
+          const { item } = tok;
           const isSpoken = t >= item.s - 0.02 && t <= item.e + 0.06;
           const isVocab = Boolean(item.accent);
           const color = isVocab
@@ -148,7 +238,7 @@ export const Subtitles: React.FC<Props> = ({
             : "#FFFFFF";
           return (
             <span
-              key={`${item.s}-${idx}`}
+              key={tok.key}
               style={{
                 color,
                 display: "inline-block",

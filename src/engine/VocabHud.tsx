@@ -18,6 +18,34 @@ export type VocabBeat = {
   cardStart?: number;
 };
 
+export type VocabHudBonusCard = {
+  phrase: string;
+  gloss: string;
+  /** Optional pill header above the phrase (defaults to `${label} • REAL LIFE`) */
+  badgeLabel?: string;
+  /** Timestamp when the bonus card pops in (defaults to current unlock frame) */
+  startSec?: number;
+};
+
+export type VocabHudBonusTier = {
+  /** Short pill label when unlocked (default: "IRL") */
+  label?: string;
+  /** Pill label while still locked (default: `${label} 🔒`) */
+  lockedLabel?: string;
+  /** Gently pulses/highlights the locked 6th pill during hook handoff or tease */
+  teaseActive?: boolean;
+  /** Unlocks the 6th bonus tier and lights it up as the active spotlight level */
+  unlocked?: boolean;
+  /** Optional spotlight phrase card rendered once unlocked */
+  card?: VocabHudBonusCard;
+};
+
+export type VocabHudEndPrompt = {
+  text: string;
+  startSec: number;
+  endSec: number;
+};
+
 type VocabHudProps = {
   episodeCode: string; // e.g. "EP. 01"
   packCode: string; // e.g. "PACK #01"
@@ -31,6 +59,12 @@ type VocabHudProps = {
   /** Optional custom CTA pill text for the outro card (defaults to companion app pack CTA) */
   outroCtaLabel?: string;
   beats: VocabBeat[];
+  /** Optional 6th bonus tier on the CEFR ladder (e.g. IRL / NATIVE) */
+  bonusTier?: VocabHudBonusTier;
+  /** Hide the legacy "STOP SAYING" hook card when using TopicSlotHook */
+  hideHookBanner?: boolean;
+  /** Optional subtle silent safe-zone engagement pill (above subtitles, below center face) */
+  endPrompt?: VocabHudEndPrompt;
 };
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
@@ -63,10 +97,19 @@ export const VocabHud: React.FC<VocabHudProps> = ({
   quizAnswerLevel = "B2",
   outroCtaLabel,
   beats,
+  bonusTier,
+  hideHookBanner = false,
+  endPrompt,
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const t = frame / fps;
+
+  const hasBonusTier = Boolean(bonusTier);
+  const bonusLabel = bonusTier?.label ?? "IRL";
+  const bonusLockedLabel = bonusTier?.lockedLabel ?? `${bonusLabel} 🔒`;
+  const bonusUnlocked = Boolean(bonusTier?.unlocked);
+  const bonusTease = Boolean(bonusTier?.teaseActive) && !bonusUnlocked;
 
   const isHook = t < hookEnd;
   const isOutro = t >= outroStart;
@@ -74,7 +117,7 @@ export const VocabHud: React.FC<VocabHudProps> = ({
 
   // Highest unlocked CEFR index
   let activeIdx = -1;
-  if (isOutro) {
+  if (isOutro || bonusUnlocked) {
     activeIdx = CEFR_ORDER.length;
   } else if (activeBeat) {
     activeIdx = CEFR_ORDER.indexOf(activeBeat.level);
@@ -94,6 +137,12 @@ export const VocabHud: React.FC<VocabHudProps> = ({
   const cardAge = activeBeat ? t - cardStart : -1;
   const cardPop = cardAge >= 0 ? easeOutBack(cardAge / 0.24) : 0;
 
+  const showBonusCard = Boolean(bonusUnlocked && bonusTier?.card && !activeBeat);
+  const bonusCardStart = bonusTier?.card?.startSec ?? 0;
+  const bonusCardAge = showBonusCard ? Math.max(0, t - bonusCardStart) : -1;
+  const bonusCardPop =
+    showBonusCard && bonusCardAge >= 0 ? easeOutBack(bonusCardAge / 0.24) : 0;
+
   const quizAge = t - outroStart;
   const quizPop = isOutro ? easeOutBack(quizAge / 0.25) : 0;
   const showQuizAnswer =
@@ -102,6 +151,21 @@ export const VocabHud: React.FC<VocabHudProps> = ({
     showQuizAnswer && quizRevealTime !== undefined
       ? easeOutBack((t - quizRevealTime) / 0.22)
       : 0;
+
+  const showEndPrompt =
+    endPrompt !== undefined &&
+    t >= endPrompt.startSec &&
+    t <= endPrompt.endSec;
+  const endPromptFadeIn = showEndPrompt && endPrompt
+    ? clamp01((t - endPrompt.startSec) / 0.26)
+    : 0;
+  const endPromptFadeOut = showEndPrompt && endPrompt
+    ? clamp01((endPrompt.endSec - t) / 0.16)
+    : 0;
+  const endPromptOpacity = Math.min(endPromptFadeIn, endPromptFadeOut);
+
+  const bonusTeasePulse = bonusTease ? 0.5 + 0.5 * Math.sin(t * 9.0) : 0;
+  const bonusTeaseScale = bonusTease ? 1 + 0.055 * bonusTeasePulse : 1;
 
   return (
     <AbsoluteFill
@@ -174,32 +238,34 @@ export const VocabHud: React.FC<VocabHudProps> = ({
           )}
         </div>
 
-        {/* Live 5-Tier CEFR Progress Ladder */}
+        {/* Live CEFR Progress Ladder (5-tier default, or compact 6-tier when bonusTier is enabled) */}
         <div
           style={{
             display: "flex",
             alignItems: "center",
-            gap: 10,
+            gap: hasBonusTier ? 6 : 10,
             background: "rgba(11, 14, 24, 0.78)",
             border: "2.5px solid rgba(255, 255, 255, 0.16)",
             borderRadius: 18,
-            padding: "8px 14px",
+            padding: hasBonusTier ? "8px 12px" : "8px 14px",
             boxShadow: "0 8px 24px rgba(0, 0, 0, 0.45)",
           }}
         >
           {CEFR_ORDER.map((lvl, idx) => {
             const theme = CEFR_THEME[lvl];
-            const isCurrent = !isOutro && activeIdx === idx;
+            const isCurrent = !isOutro && !bonusUnlocked && activeIdx === idx;
             const isDone = activeIdx > idx;
             const isLocked = activeIdx < idx;
             return (
               <div
                 key={lvl}
                 style={{
-                  minWidth: 112,
-                  padding: "7px 14px",
+                  boxSizing: "border-box",
+                  minWidth: hasBonusTier ? 92 : 112,
+                  padding: hasBonusTier ? "7px 8px" : "7px 14px",
                   borderRadius: 12,
                   textAlign: "center",
+                  whiteSpace: "nowrap",
                   background: isCurrent
                     ? theme.bg
                     : isDone
@@ -219,19 +285,64 @@ export const VocabHud: React.FC<VocabHudProps> = ({
                     : isDone
                     ? "#B8F7C8"
                     : "rgba(255,255,255,0.45)",
-                  fontSize: 24,
+                  fontSize: hasBonusTier ? 21 : 24,
                   fontWeight: 900,
                   letterSpacing: "0.04em",
                 }}
               >
-                {isDone ? `${lvl} ✓` : isLocked && lvl === "C1" ? "C1 🔒" : lvl}
+                {isDone
+                  ? `${lvl} ✓`
+                  : !hasBonusTier && isLocked && lvl === "C1"
+                  ? "C1 🔒"
+                  : lvl}
               </div>
             );
           })}
+
+          {hasBonusTier && (
+            <div
+              style={{
+                boxSizing: "border-box",
+                minWidth: 92,
+                padding: "7px 8px",
+                borderRadius: 12,
+                textAlign: "center",
+                whiteSpace: "nowrap",
+                background: bonusUnlocked
+                  ? "linear-gradient(135deg, #c95d18 0%, #f09c24 100%)"
+                  : bonusTease
+                  ? `rgba(245, 178, 56, ${(0.18 + 0.16 * bonusTeasePulse).toFixed(3)})`
+                  : "rgba(255, 214, 92, 0.08)",
+                border: bonusUnlocked
+                  ? "3px solid #FFE47A"
+                  : bonusTease
+                  ? "2.5px solid #FFD864"
+                  : "2px solid rgba(255, 216, 100, 0.34)",
+                boxShadow: bonusUnlocked
+                  ? "0 0 24px rgba(255, 210, 77, 0.72), 0 4px 0 #0b0a0e"
+                  : bonusTease
+                  ? `0 0 ${(12 + 12 * bonusTeasePulse).toFixed(1)}px rgba(255, 210, 77, 0.65)`
+                  : "none",
+                transform: bonusUnlocked
+                  ? "scale(1.08)"
+                  : `scale(${bonusTeaseScale.toFixed(4)})`,
+                color: bonusUnlocked
+                  ? "#FFFDF6"
+                  : bonusTease
+                  ? "#FFE68A"
+                  : "rgba(255, 232, 168, 0.72)",
+                fontSize: 21,
+                fontWeight: 900,
+                letterSpacing: "0.04em",
+              }}
+            >
+              {bonusUnlocked ? `${bonusLabel} ★` : bonusLockedLabel}
+            </div>
+          )}
         </div>
 
         {/* 2. HOOK CARD: STOP SAYING "<BASE WORD>" */}
-        {isHook && (
+        {isHook && !hideHookBanner && (
           <div
             style={{
               marginTop: 14,
@@ -356,6 +467,78 @@ export const VocabHud: React.FC<VocabHudProps> = ({
           </div>
         )}
 
+        {/* 3B. UNLOCKED BONUS (IRL) SPOTLIGHT CARD */}
+        {showBonusCard && bonusTier?.card && (
+          <div
+            style={{
+              marginTop: 6,
+              transform: `scale(${bonusCardPop.toFixed(4)})`,
+              background:
+                "linear-gradient(160deg, rgba(28, 22, 34, 0.94) 0%, rgba(16, 17, 28, 0.95) 100%)",
+              border: "4px solid #FFD85A",
+              borderRadius: 22,
+              padding: "10px 24px 12px",
+              minWidth: 540,
+              maxWidth: 780,
+              textAlign: "center",
+              boxShadow:
+                "0 8px 0 #0b0a0e, 0 14px 34px rgba(255, 200, 64, 0.42)",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "center",
+                alignItems: "center",
+                gap: 12,
+                marginBottom: 4,
+              }}
+            >
+              <span
+                style={{
+                  background:
+                    "linear-gradient(90deg, #cf621a 0%, #f09e24 100%)",
+                  border: "2.5px solid #FFE47A",
+                  color: "#FFFDF6",
+                  borderRadius: 10,
+                  padding: "3px 14px",
+                  fontSize: 22,
+                  fontWeight: 900,
+                  letterSpacing: "0.06em",
+                }}
+              >
+                {bonusTier.card.badgeLabel ?? `${bonusLabel} • REAL LIFE`}
+              </span>
+            </div>
+            <div
+              style={{
+                fontSize: bonusTier.card.phrase.length > 15 ? 48 : 56,
+                fontWeight: 900,
+                color: "#FFE24A",
+                letterSpacing: "0.02em",
+                lineHeight: 1.1,
+                WebkitTextStroke: "3px #0b0a0e",
+                paintOrder: "stroke fill",
+                textShadow: "0 5px 0 #0b0a0e",
+              }}
+            >
+              {bonusTier.card.phrase}
+            </div>
+            <div
+              style={{
+                marginTop: 6,
+                fontFamily: '"Inter", "Helvetica Neue", system-ui, sans-serif',
+                fontSize: 26,
+                fontWeight: 700,
+                color: "#F3E8D4",
+                letterSpacing: "0.01em",
+              }}
+            >
+              {bonusTier.card.gloss}
+            </div>
+          </div>
+        )}
+
         {/* 4. OUTRO MINI-QUIZ + APP PACK CTA */}
         {isOutro && (
           <div
@@ -442,6 +625,43 @@ export const VocabHud: React.FC<VocabHudProps> = ({
           </div>
         )}
       </div>
+
+      {/* 5. SILENT SAFE-ZONE END PROMPT PILL (cleanly above 1-2 line subtitles, below character face) */}
+      {showEndPrompt && endPrompt && (
+        <div
+          style={{
+            position: "absolute",
+            left: SAFE_ZONES.combined.left,
+            right: SAFE_ZONES.combined.right,
+            bottom: SAFE_ZONES.combined.bottom + 196,
+            display: "flex",
+            justifyContent: "center",
+            opacity: endPromptOpacity,
+            transform: `translateY(${((1 - endPromptFadeIn) * 10).toFixed(1)}px)`,
+          }}
+        >
+          <div
+            style={{
+              background: "rgba(16, 20, 32, 0.82)",
+              backdropFilter: "blur(10px)",
+              WebkitBackdropFilter: "blur(10px)",
+              border: "2px solid rgba(255, 224, 130, 0.55)",
+              borderRadius: 999,
+              padding: "8px 24px",
+              boxShadow:
+                "0 6px 20px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 250, 240, 0.16)",
+              fontFamily: '"Inter", "Montserrat", system-ui, sans-serif',
+              fontSize: 23,
+              fontWeight: 800,
+              letterSpacing: "0.03em",
+              color: "#FFF7E2",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {endPrompt.text}
+          </div>
+        </div>
+      )}
     </AbsoluteFill>
   );
 };

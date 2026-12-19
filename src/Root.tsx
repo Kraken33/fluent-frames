@@ -15,6 +15,10 @@ import {
   EP03_HAPPY_RAIN_FRAMES,
   Ep03HappyRain,
 } from "./episodes/ep03-happy-rain/Ep03HappyRain";
+import {
+  RETENTION_V2_PREVIEW_FRAMES,
+  RetentionV2Preview,
+} from "./episodes/RetentionV2Preview";
 
 const DEFAULT_PROPS: EpisodeRenderProps = {
   safeZone: "off",
@@ -55,6 +59,15 @@ export const RemotionRoot: React.FC = () => {
         id="Ep03HappyRain"
         component={Ep03HappyRain}
         durationInFrames={EP03_HAPPY_RAIN_FRAMES}
+        fps={VIDEO_SPEC.fps}
+        width={VIDEO_SPEC.width}
+        height={VIDEO_SPEC.height}
+        defaultProps={DEFAULT_PROPS}
+      />
+      <Composition
+        id="RetentionV2Preview"
+        component={RetentionV2Preview}
+        durationInFrames={RETENTION_V2_PREVIEW_FRAMES}
         fps={VIDEO_SPEC.fps}
         width={VIDEO_SPEC.width}
         height={VIDEO_SPEC.height}
