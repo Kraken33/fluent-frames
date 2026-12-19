@@ -19,7 +19,6 @@ import {
   EP02_ANGRY_ZEN_V2_FRAMES,
   Ep02AngryZenV2,
 } from "./episodes/Ep02AngryZenV2";
-import { Ep02AngryZenV2Cover } from "./episodes/Ep02AngryZenV2Cover";
 import {
   RETENTION_V2_PREVIEW_FRAMES,
   RetentionV2Preview,
@@ -77,14 +76,6 @@ export const RemotionRoot: React.FC = () => {
         width={VIDEO_SPEC.width}
         height={VIDEO_SPEC.height}
         defaultProps={DEFAULT_PROPS}
-      />
-      <Composition
-        id="Ep02AngryZenV2Cover"
-        component={Ep02AngryZenV2Cover}
-        durationInFrames={1}
-        fps={VIDEO_SPEC.fps}
-        width={VIDEO_SPEC.width}
-        height={VIDEO_SPEC.height}
       />
       <Composition
         id="RetentionV2Preview"

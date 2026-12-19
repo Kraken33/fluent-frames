@@ -12,7 +12,6 @@ description: Core production rules and Retention Format v2 (Word Picker + A1->C1
   - Highlight target vocabulary words in captions (`accent: true` in `words.json`) AND pop the `VocabHud` spotlight card with 1-line plain-English gloss.
   - Keep the center portrait zone (`y ≈ 34%–68%`) completely clear for the 2D character's face and acting beats.
 - **Companion App Pack:** Every episode includes `episodes/<ep>/pack.json` and exports **6 mobile flashcard clips** (`A1–C1 + IRL`; legacy 5-card packs remain supported) + `pack_manifest.json` via `npm run export-pack -- --ep <ep> --comp <Comp>` (`scripts/export_app_pack.py`).
-- **Episode Covers (C2 Studio Poster):** Export both `out/<Comp>/cover.png` (`1080×1920`, 9:16) and `out/<Comp>/cover_3x4.png` (`1080×1440`, centered `y=240..1680`) via `npm run cover -- <Comp>` (`scripts/cover.mjs` + `EpisodeCover.tsx`). Keep critical badge/headline/eyes inside the universal `9:16`/`3:4`/`1:1` safe core with **zero strike-through slash** over the target word.
 
 ## 2. Retention Format v2 (`Word Picker + A1 → C1 → IRL 🔒`)
 Defaults are codified in `RETENTION_V2` (`config/channel.ts`).
