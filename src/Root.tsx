@@ -16,6 +16,10 @@ import {
   Ep03HappyRain,
 } from "./episodes/ep03-happy-rain/Ep03HappyRain";
 import {
+  EP02_ANGRY_ZEN_V2_FRAMES,
+  Ep02AngryZenV2,
+} from "./episodes/Ep02AngryZenV2";
+import {
   RETENTION_V2_PREVIEW_FRAMES,
   RetentionV2Preview,
 } from "./episodes/RetentionV2Preview";
@@ -59,6 +63,15 @@ export const RemotionRoot: React.FC = () => {
         id="Ep03HappyRain"
         component={Ep03HappyRain}
         durationInFrames={EP03_HAPPY_RAIN_FRAMES}
+        fps={VIDEO_SPEC.fps}
+        width={VIDEO_SPEC.width}
+        height={VIDEO_SPEC.height}
+        defaultProps={DEFAULT_PROPS}
+      />
+      <Composition
+        id="Ep02AngryZenV2"
+        component={Ep02AngryZenV2}
+        durationInFrames={EP02_ANGRY_ZEN_V2_FRAMES}
         fps={VIDEO_SPEC.fps}
         width={VIDEO_SPEC.width}
         height={VIDEO_SPEC.height}

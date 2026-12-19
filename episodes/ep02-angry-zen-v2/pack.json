@@ -1,0 +1,63 @@
+{
+  "pack_id": "ep02-angry-zen-v2",
+  "episode_code": "EP. 02 v2",
+  "pack_code": "PACK #02-V2",
+  "title": "Stop Saying Angry (A1 -> C1 -> IRL) — Zen Garden Retention v2",
+  "base_word": "ANGRY",
+  "cards": [
+    {
+      "beat_key": "a1",
+      "level": "A1",
+      "phrase": "angry",
+      "phonetic": "/ˈæŋɡri/",
+      "part_of_speech": "adjective",
+      "meaning": "Feeling upset or mad",
+      "example": "I'm angry."
+    },
+    {
+      "beat_key": "a2",
+      "level": "A2",
+      "phrase": "frustrated",
+      "phonetic": "/frʌsˈtreɪtɪd/",
+      "part_of_speech": "adjective",
+      "meaning": "Annoyed and stuck when things keep blocking you",
+      "example": "I'm so frustrated!"
+    },
+    {
+      "beat_key": "b1",
+      "level": "B1",
+      "phrase": "furious",
+      "phonetic": "/ˈfjʊəriəs/",
+      "part_of_speech": "adjective",
+      "meaning": "Extremely angry — pure, loud rage",
+      "example": "I was furious!"
+    },
+    {
+      "beat_key": "b2",
+      "level": "B2",
+      "phrase": "fuming",
+      "phonetic": "/ˈfjuːmɪŋ/",
+      "part_of_speech": "adjective",
+      "meaning": "Burning with quiet anger like a boiling kettle",
+      "example": "I'm literally fuming right now."
+    },
+    {
+      "beat_key": "c1",
+      "level": "C1",
+      "phrase": "beside myself",
+      "phonetic": "/bɪˈsaɪd maɪˈself/",
+      "part_of_speech": "idiom",
+      "meaning": "Overcome with extreme rage or emotion",
+      "example": "I was beside myself with rage — one more word and I'm flipping this table!"
+    },
+    {
+      "beat_key": "irl",
+      "level": "IRL",
+      "phrase": "Per my last email",
+      "phonetic": "/pɜːr maɪ læst ˈiːmeɪl/",
+      "part_of_speech": "cultural idiom",
+      "meaning": "Polite corporate code for boiling passive-aggressive rage",
+      "example": "Per my last email! Polite office code for: I already told you — and I'm about to destroy you, Dave."
+    }
+  ]
+}
