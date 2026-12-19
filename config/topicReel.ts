@@ -6,15 +6,15 @@ import type { ModernExpr } from "../src/engine/modernChar";
  * click, near-miss wobble tick, lock chime, and exit whoosh lands on the exact frame.
  */
 export const REEL_TIMING = {
-  TOTAL_STEPS: 22,
-  SPIN_DUR: 1.05,
-  WOBBLE_DUR: 0.35,
-  LOCK_TIME: 1.40,
-  EXIT_START: 1.65,
-  EXIT_DUR: 0.30,
-  OVERSHOOT: 0.34,
-  DECEL_POWER: 3.5,
-  WOBBLE_DECAY: 9.5,
+  TOTAL_STEPS: 14,
+  SPIN_DUR: 1.55,
+  WOBBLE_DUR: 0.30,
+  LOCK_TIME: 1.85,
+  EXIT_START: 2.30,
+  EXIT_DUR: 0.25,
+  OVERSHOOT: 0.36,
+  DECEL_POWER: 2.4,
+  WOBBLE_DECAY: 9.0,
   WOBBLE_FREQ: 2.5,
 } as const;
 

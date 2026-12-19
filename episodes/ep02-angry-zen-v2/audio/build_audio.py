@@ -214,9 +214,9 @@ def build_zen_lofi_bed() -> np.ndarray:
     bed = lp(bed, 3800, order=2)
     bed = hp(bed, 38, order=2)
 
-    # Gentle entry after Word Picker exit whoosh + clean hard-cut micro fade at very end
+    # Gentle entry after Word Picker lock (1.85s) & exit whoosh (2.30s) + clean hard-cut micro fade at very end
     t_arr = np.arange(N, dtype=np.float32) / SR
-    intro_env = np.clip((t_arr - 1.35) / 0.65, 0.28, 1.0)
+    intro_env = np.clip((t_arr - 1.80) / 0.70, 0.26, 1.0)
     bed *= intro_env[None, :]
 
     # Brief micro-dip at pivot_start and tease_start so tactile stops punch cleanly
@@ -263,12 +263,22 @@ def main() -> None:
     tactile_stop = synth_tactile_stop(sr=SR, dur=0.22)
     unlock_chime = synth_unlock_chime(sr=SR, dur=0.55)
     picker_hook = synth_word_picker_hook(
-        sr=SR, total_steps=22, spin_dur=1.05, wobble_dur=0.35, exit_start=1.65, exit_dur=0.30, overshoot=0.34, seed=42
+        sr=SR,
+        total_steps=14,
+        spin_dur=1.55,
+        wobble_dur=0.30,
+        exit_start=2.30,
+        exit_dur=0.25,
+        overshoot=0.36,
+        decel_power=2.4,
+        wobble_decay=9.0,
+        wobble_freq=2.5,
+        seed=42,
     )
 
-    # 1. Editorial Word Picker Hook (0.0s -> 1.95s) + serene bamboo clack into Zen room
+    # 1. Editorial Word Picker Hook (0.0s -> 2.55s, lock @ 1.85s) + serene bamboo clack into Zen room
     add(sfx, 0.0, picker_hook, gain_db=-2.0, pan=0.0)
-    add(sfx, 1.88, clack, gain_db=-12.5, pan=0.34)
+    add(sfx, 2.48, clack, gain_db=-12.5, pan=0.34)
 
     # 2. Escalating level-up chimes for A1 -> A2 -> B1 -> B2 -> C1
     level_pitches = [("a1", -2.0), ("a2", 0.0), ("b1", +2.0), ("b2", +4.0), ("c1", +7.0)]
@@ -288,9 +298,11 @@ def main() -> None:
     add(sfx, max(0.0, b1_splash - 0.16), plinkfx_sfx("whoosh", variant=1, pitch=+4.0), gain_db=-10.0, pan=-0.25)
     add(sfx, b1_splash, plinkfx_sfx("bubble", variant=0, pitch=+1.0), gain_db=-9.0, pan=-0.22)
 
-    # 4. Mid-Video Stakes Pivot (~29-34s): tactile micro-stop!
+    # 4. Mid-Video Stakes Pivot (~29-35s): tactile micro-stop + subtle IRL lock tease glint!
     pivot_t = float(B["pivot_start"])
     add(sfx, max(0.0, pivot_t - 0.04), tactile_stop, gain_db=-7.5, pan=0.0)
+    if "pivot_irl_tease_t" in B:
+        add(sfx, float(B["pivot_irl_tease_t"]), plinkfx_sfx("gem", variant=0, pitch=+2.0), gain_db=-14.0, pan=+0.22)
 
     # B2 ("fuming" + boiling kettle): lantern ignite + whistling Zen teapot steam burst!
     b2_steam = float(B.get("b2_steam_t", float(B["b2_start"]) + 6.0))

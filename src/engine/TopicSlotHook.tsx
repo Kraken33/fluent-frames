@@ -53,8 +53,8 @@ export const TopicSlotHook: React.FC<TopicSlotHookProps> = ({
   timing = REEL_TIMING,
   leadInText = "STOP SAYING THIS WORD...",
   lockedSuffix = "!",
-  exitStart = 1.85,
-  exitDur = 0.22,
+  exitStart,
+  exitDur,
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
@@ -64,8 +64,11 @@ export const TopicSlotHook: React.FC<TopicSlotHookProps> = ({
     [rawId]
   );
 
+  const effExitStart = exitStart ?? timing.EXIT_START;
+  const effExitDur = exitDur ?? timing.EXIT_DUR;
+
   const t = frame / fps;
-  const exitEnd = exitStart + exitDur;
+  const exitEnd = effExitStart + effExitDur;
 
   const targetIndex = useMemo(() => {
     const idx = TOPIC_REEL.findIndex((entry) => entry.id === targetId);
@@ -87,19 +90,20 @@ export const TopicSlotHook: React.FC<TopicSlotHookProps> = ({
   const vel = evalReelVel(t, timing);
   const absVel = Math.abs(vel);
 
-  // Light vertical-only motion blur applied ONLY to the 3 visible words during fast spin
-  const blurY = clamp(absVel * 0.42, 0, 10);
+  // Vertical-only blur ONLY during high-speed rush (|vel| >= 10 words/sec);
+  // 0 blur throughout the readable deceleration window (0.55-1.55s) & wobble!
+  const blurY = absVel < 10.0 ? 0 : clamp((absVel - 10.0) * 0.45, 0, 8);
   const applyMotionBlur = blurY >= 0.35;
 
-  // Lock state (1.40s): refined warm golden rim glow + gentle scale pop (1.0 -> 1.07)
+  // Lock state (1.85s): refined warm golden rim glow + gentle scale pop (1.0 -> 1.07)
   const isLocked = t >= timing.LOCK_TIME;
   const lockAge = Math.max(0, t - timing.LOCK_TIME);
   const lockPopRaw = isLocked ? easeOutBackSoft(lockAge / 0.18) : 0;
   const pillLockScale = isLocked ? 1 + 0.07 * clamp(lockPopRaw, 0, 1.12) : 1;
 
   // Clean fade handoff into normal Subtitles at the exact same Y-position
-  const isExiting = t >= exitStart;
-  const exitP = isExiting ? clamp01((t - exitStart) / Math.max(0.01, exitDur)) : 0;
+  const isExiting = t >= effExitStart;
+  const exitP = isExiting ? clamp01((t - effExitStart) / Math.max(0.01, effExitDur)) : 0;
   const exitOpacity = 1 - exitP * exitP * (3 - 2 * exitP);
   const exitScale = 1 - 0.04 * exitP;
 
@@ -107,9 +111,9 @@ export const TopicSlotHook: React.FC<TopicSlotHookProps> = ({
   const introP = clamp01(t / 0.14);
   const introScale = 0.94 + 0.06 * introP;
 
-  // Lead-in subtitle line ("STOP SAYING THIS WORD...") synced to 0.05..1.35s, fading smoothly on lock
+  // Lead-in subtitle line ("STOP SAYING THIS WORD...") stays clear through readable decel, fading on lock
   const leadInFadeIn = clamp01((t - 0.02) / 0.10);
-  const leadInFadeOut = 1 - clamp01((t - 1.28) / 0.12);
+  const leadInFadeOut = 1 - clamp01((t - (timing.LOCK_TIME - 0.14)) / 0.13);
   const leadInOpacity = leadInFadeIn * leadInFadeOut * exitOpacity;
 
   // Minimal side chevron inward nudge on every integer word crossing + soft tight snap on lock

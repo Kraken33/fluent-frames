@@ -12,7 +12,7 @@
 ```text
 [curious, crisp] Stop saying this word...
 
-[punchy, intriguing] ANGRY! Level 6 doesn't even yell.
+[punchy, welcoming] ANGRY! Let's upgrade it — A1 to C1.
 
 [calm, brisk] Level A1: angry. 8 AM, missed your train. "I'm angry." Too weak — upgrade.
 
@@ -20,7 +20,7 @@
 
 [deadpan] Level B1: furious. 8:45, someone steals your cab right in front of you and splashes your jacket. [sharp] "I was furious!" [calm] Way stronger than angry — pure, loud rage.
 
-[low voice, serious] Textbook anger stops here — at work, yelling gets you fired.
+[low voice, serious] Textbook anger stops here — at work, yelling gets you fired. [knowing] Wait for the real-life phrase natives actually send.
 
 [uneasy] Level B2: fuming. 9 AM, coworker Dave steals your presentation slides in front of the whole team. [tense] "I'm literally fuming right now." [matter-of-fact] Like a boiling kettle pouring steam — quiet, burning anger.
 

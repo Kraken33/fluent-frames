@@ -39,8 +39,8 @@ REF_WAV = os.path.join(ROOT, "config", "alex_voice_ref.wav")
 REF_TXT = os.path.join(ROOT, "config", "alex_voice_ref.txt")
 
 HOOK_START_S = 0.05
-HOOK_LOCK_S = 1.40
-HOOK_POST_LOCK_S = 1.45
+HOOK_LOCK_S = 1.85
+HOOK_POST_LOCK_S = 1.88
 
 # Clean broadcast vocal finishing matching Ep01/Ep02 host timbre
 FFMPEG_VOCAL_CHAIN = (
@@ -63,13 +63,13 @@ BEATS = [
                 "Stop saying this word.",
                 "Stop saying this word...",
                 [],
-                0.00,  # aligned explicitly to land <= 1.35s before HOOK_LOCK_S (1.40s)
+                0.00,  # aligned explicitly to finish <= 1.65s before HOOK_LOCK_S (1.85s)
             ),
             (
-                "Angry! Level six doesn't even yell.",
-                "ANGRY! Level 6 doesn't even yell.",
-                ["ANGRY", "Level 6"],
-                0.18,
+                "Angry! Let's upgrade it, Ay-one to See-one.",
+                "ANGRY! Let's upgrade it — A1 to C1.",
+                ["ANGRY", "A1", "C1"],
+                0.16,
             ),
         ],
     ),
@@ -122,9 +122,9 @@ BEATS = [
         "pivot",
         [
             (
-                "Textbook anger stops here. At work, yelling gets you fired.",
-                "Textbook anger stops here — at work, yelling gets you fired.",
-                ["fired"],
+                "Textbook anger stops here. At work, yelling gets you fired. Wait for the real-life phrase natives actually send.",
+                "Textbook anger stops here — at work, yelling gets you fired. Wait for the real-life phrase natives actually send.",
+                ["fired", "real-life"],
                 0.18,
             ),
         ],
@@ -403,34 +403,39 @@ def main() -> None:
             print(f"[{clause_idx}/{total_clauses}] ({beat_key}) Cloning: {spoken[:76]}...")
             raw = synth_raw_cloned(model, ref_audio_arr, ref_text, spoken, seed=6200 + clause_idx)
 
-            # Hook clause 1 ("Stop saying this word...") MUST finish <= 1.35s from 0.05s start!
+            # Hook clause 1 ("Stop saying this word...") finishes cleanly <= 1.65s before 1.85s lock!
             if beat_key == "hook" and idx_in_beat == 0:
-                y = process_vocal(raw, model.sample_rate, tempo=1.0, tight_end=True, clamp_gaps=0.14)
-                max_hook1 = 1.26
+                y = process_vocal(raw, model.sample_rate, tempo=1.0, tight_end=True, clamp_gaps=0.16)
+                max_hook1 = 1.58
                 if len(y) / SR > max_hook1:
-                    needed_tempo = min(1.30, (len(y) / SR) / max_hook1)
-                    y = process_vocal(raw, model.sample_rate, tempo=needed_tempo, tight_end=True, clamp_gaps=0.14)
+                    needed_tempo = min(1.25, (len(y) / SR) / max_hook1)
+                    y = process_vocal(raw, model.sample_rate, tempo=needed_tempo, tight_end=True, clamp_gaps=0.16)
                     print(f"    -> tempo-tightened hook1 x{needed_tempo:.2f} -> {len(y)/SR:.3f}s")
                 else:
                     print(f"    -> {len(y)/SR:.3f}s")
             elif beat_key == "hook" and idx_in_beat == 1:
                 y = process_vocal(raw, model.sample_rate, tempo=1.08, tight_end=False, clamp_gaps=0.14)
-                print(f"    -> brisk hook2 -> {len(y)/SR:.3f}s")
+                if len(y) / SR > 2.08:
+                    needed_tempo = min(1.22, (len(y) / SR) / 1.98 * 1.08)
+                    y = process_vocal(raw, model.sample_rate, tempo=needed_tempo, tight_end=False, clamp_gaps=0.14)
+                    print(f"    -> brisk hook2 x{needed_tempo:.2f} -> {len(y)/SR:.3f}s")
+                else:
+                    print(f"    -> brisk hook2 -> {len(y)/SR:.3f}s")
             elif beat_key == "a1":
-                # Keep A1 brisk so A2 lands <= 8.5-9.0s
-                y = process_vocal(raw, model.sample_rate, tempo=1.04, tight_end=False, clamp_gaps=0.14)
-                if len(y) / SR > 4.95:
-                    needed_tempo = min(1.22, (len(y) / SR) / 4.85 * 1.04)
+                # Keep A1 brisk (~4.8-5.0s) so A2 lands <= 9.2s
+                y = process_vocal(raw, model.sample_rate, tempo=1.06, tight_end=False, clamp_gaps=0.14)
+                if len(y) / SR > 4.90:
+                    needed_tempo = min(1.22, (len(y) / SR) / 4.80 * 1.06)
                     y = process_vocal(raw, model.sample_rate, tempo=needed_tempo, tight_end=False, clamp_gaps=0.14)
                     print(f"    -> brisk A1 x{needed_tempo:.2f} -> {len(y)/SR:.3f}s")
                 else:
                     print(f"    -> {len(y)/SR:.3f}s")
             elif beat_key == "irl":
-                # Let IRL payoff breathe slightly (0.97x, 0.20s cap) so reveal sits right at 88-90%
-                y = process_vocal(raw, model.sample_rate, tempo=0.97, tight_end=is_last, clamp_gaps=0.20)
+                # Keep IRL punchy and natural right at the final ~10%
+                y = process_vocal(raw, model.sample_rate, tempo=1.02, tight_end=is_last, clamp_gaps=0.18)
                 print(f"    -> {len(y)/SR:.3f}s")
             else:
-                y = process_vocal(raw, model.sample_rate, tempo=1.04, tight_end=is_last, clamp_gaps=0.18)
+                y = process_vocal(raw, model.sample_rate, tempo=1.08, tight_end=is_last, clamp_gaps=0.18)
                 print(f"    -> {len(y)/SR:.3f}s")
 
             rendered.append((beat_key, idx_in_beat, display, accents, pause_after, y))
@@ -523,6 +528,9 @@ def main() -> None:
     # Exact semantic 3D prop / SFX cue timestamps
     timeline["b1_splash_t"] = find_word_time(
         final_words, "splashes", timeline["b1_start"], timeline["b1_end"], timeline["b1_start"] + 4.5
+    )
+    timeline["pivot_irl_tease_t"] = find_word_time(
+        final_words, "wait", timeline["pivot_start"], timeline["pivot_end"], timeline["pivot_start"] + 3.5
     )
     timeline["b2_steam_t"] = find_word_time(
         final_words, "boiling", timeline["b2_start"], timeline["b2_end"], timeline["b2_start"] + 6.0

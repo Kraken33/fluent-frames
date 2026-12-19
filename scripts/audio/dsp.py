@@ -430,12 +430,12 @@ def plinkfx_check(target, cat=None):
 # ---------------------------------------------------------------- Retention v2 editorial SFX
 def eval_reel_pos(
     t,
-    total_steps=22,
-    spin_dur=1.05,
-    wobble_dur=0.35,
-    overshoot=0.34,
-    decel_power=3.5,
-    wobble_decay=9.5,
+    total_steps=14,
+    spin_dur=1.55,
+    wobble_dur=0.30,
+    overshoot=0.36,
+    decel_power=2.4,
+    wobble_decay=9.0,
     wobble_freq=2.5,
 ):
     """
@@ -458,12 +458,12 @@ def eval_reel_pos(
 
 
 def detect_reel_crossings(
-    total_steps=22,
-    spin_dur=1.05,
-    wobble_dur=0.35,
-    overshoot=0.34,
-    decel_power=3.5,
-    wobble_decay=9.5,
+    total_steps=14,
+    spin_dur=1.55,
+    wobble_dur=0.30,
+    overshoot=0.36,
+    decel_power=2.4,
+    wobble_decay=9.0,
     wobble_freq=2.5,
     ctrl_hz=1000,
 ):
@@ -574,12 +574,15 @@ def _synth_detent_click(sr, r, pitch_semi=0.0, reverse=False):
 
 def synth_word_picker_hook(
     sr=48000,
-    total_steps=22,
-    spin_dur=1.05,
-    wobble_dur=0.35,
-    exit_start=1.65,
-    exit_dur=0.30,
-    overshoot=0.34,
+    total_steps=14,
+    spin_dur=1.55,
+    wobble_dur=0.30,
+    exit_start=2.30,
+    exit_dur=0.25,
+    overshoot=0.36,
+    decel_power=2.4,
+    wobble_decay=9.0,
+    wobble_freq=2.5,
     seed=42,
 ):
     """
@@ -588,12 +591,12 @@ def synth_word_picker_hook(
         (sampled at 1 kHz, including the reverse detent click on near-miss wobble),
         with gentle upward pitch inflection on the final 4 spin ticks (0 -> +0.8 -> +1.6 -> +2.5 st).
       - Warm editorial 2-note glass/marimba harmonic lock chime (D5 + A5) + soft low thump
-        (85 -> 50 Hz) at `lock_time = spin_dur + wobble_dur`, leveled ~-12 dB under voice peak.
-      - Gentle 0.28s filtered airy whoosh at `exit_start` transitioning smoothly into the room.
+        (85 -> 50 Hz) at `lock_time = spin_dur + wobble_dur` (1.85s), leveled ~-12 dB under voice peak.
+      - Gentle filtered airy whoosh at `exit_start` (2.30s) transitioning smoothly into the room.
     """
     r = rng(seed)
     lock_time = float(spin_dur) + float(wobble_dur)
-    whoosh_dur = max(0.16, min(float(exit_dur), 0.28)) if exit_dur >= 0.28 else max(0.14, float(exit_dur))
+    whoosh_dur = max(0.16, min(float(exit_dur), 0.28)) if exit_dur >= 0.25 else max(0.14, float(exit_dur))
     chime_tail = 0.62
     total_dur = max(lock_time + chime_tail, float(exit_start) + whoosh_dur + 0.08)
     n_total = max(64, int(round(total_dur * sr)))
@@ -605,6 +608,9 @@ def synth_word_picker_hook(
         spin_dur=spin_dur,
         wobble_dur=wobble_dur,
         overshoot=overshoot,
+        decel_power=decel_power,
+        wobble_decay=wobble_decay,
+        wobble_freq=wobble_freq,
     )
     spin_fwd_indices = [idx for idx, (tc, d) in enumerate(crossings) if d > 0 and tc <= spin_dur + 1e-6]
     final4_map = {}

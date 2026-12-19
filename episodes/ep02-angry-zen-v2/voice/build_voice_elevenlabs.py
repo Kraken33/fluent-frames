@@ -84,11 +84,14 @@ def main() -> None:
         trigger_gap=args.trigger_gap,
         tail_sec=0.0,  # Hard cut on final word (Retention v2)
         beat_order=BEAT_ORDER,
-        extra_cues={"hook_lock": 1.40},
+        extra_cues={"hook_lock": 1.85},
     )
 
     timeline["b1_splash_t"] = find_word(
         words, "splashes", timeline["b1_start"], timeline["b1_end"], timeline["b1_start"] + 4.5
+    )
+    timeline["pivot_irl_tease_t"] = find_word(
+        words, "wait", timeline["pivot_start"], timeline["pivot_end"], timeline["pivot_start"] + 3.5
     )
     timeline["b2_steam_t"] = find_word(
         words, "boiling", timeline["b2_start"], timeline["b2_end"], timeline["b2_start"] + 6.0

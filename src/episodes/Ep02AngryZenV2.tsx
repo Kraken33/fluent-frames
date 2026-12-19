@@ -370,8 +370,8 @@ const HandheldPhoneProp: React.FC<{
   );
 };
 
-const HOOK_ZOOM_START = 1.85;
-const HOOK_ZOOM_END = 2.75;
+const HOOK_ZOOM_START = 2.30;
+const HOOK_ZOOM_END = 3.15;
 
 function getCamPose(t: number, phase: V2Phase): CamPose {
   if (phase === "hook") {
@@ -496,7 +496,7 @@ function getCamPose(t: number, phase: V2Phase): CamPose {
 
   if (phase === "c1") {
     const pingT = T.c1_ping_t;
-    const btStart = 51.85;
+    const btStart = T.c1_ping_t + 1.85;
     if (t >= btStart) {
       // Bullet-time orbital arc sweeping smoothly around calm Alex + crimson astral rage clone + red Boss Phone!
       const orbitP = smoothstep(rangeP(t, btStart, T.tease_start));
@@ -575,7 +575,7 @@ const SceneContent: React.FC<{ frame: number; fps: number }> = ({ frame, fps }) 
   const hsTime = hs.worldFrame / fps;
 
   // 2) bulletTimeClock slows/freezes world motion during C1 astral rage climax while camera orbits smoothly!
-  const bt = bulletTimeClock(hsTime, 51.85, 2.15, 0.25);
+  const bt = bulletTimeClock(hsTime, T.c1_ping_t + 1.85, 2.0, 0.25);
   const worldT = phase === "c1" ? bt.worldTime : hsTime;
 
   const zenCard = useMemo(() => createLiveCharCard(ALEX_ZEN_CFG, 0.10, false), []);
@@ -1139,9 +1139,9 @@ export const Ep02AngryZenV2: React.FC<EpisodeRenderProps> = ({
   const t = frame / fps;
 
   const isIrlUnlocked = t >= T.irl_start;
+  // Keep IRL 🔒 calm/quiet during 0..29s; pulse right on cue at pivot_irl_tease_t & during redacted tease!
   const isIrlTease =
-    (t >= T.hook_phrase && t < T.a1_start) ||
-    (t >= T.pivot_start && t < T.b2_start) ||
+    (t >= T.pivot_irl_tease_t && t < T.b2_start) ||
     (t >= T.tease_start && t < T.irl_start);
 
   return (
@@ -1191,24 +1191,24 @@ export const Ep02AngryZenV2: React.FC<EpisodeRenderProps> = ({
         }}
       />
 
-      {/* Inline Subtitle-Zone Word Spinner (0.00 - 1.94s, hands off seamlessly into Subtitles at same Y) */}
+      {/* Inline Subtitle-Zone Word Spinner (0.00 - 2.45s, hands off seamlessly into Subtitles at same Y) */}
       <TopicSlotHook
         targetId="angry"
         leadInText="STOP SAYING THIS WORD..."
-        exitStart={1.80}
-        exitDur={0.14}
+        exitStart={2.28}
+        exitDur={0.17}
       />
 
-      {/* Kinetic Subtitles starting cleanly after inline spinner handoff + Redacted Tease */}
+      {/* Kinetic Subtitles starting cleanly on "Let's upgrade it..." (2.425s) + Redacted Tease */}
       {subtitles && (
         <Subtitles
           words={WORDS}
           position="bottom"
           maxWordsPerLine={4}
-          startAfterSec={1.92}
+          startAfterSec={2.42}
           maskRanges={[
             {
-              startSec: 58.01,
+              startSec: T.tease_phrase,
               endSec: T.irl_start,
               label: "[ ████████ ]",
             },
