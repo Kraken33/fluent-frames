@@ -10,7 +10,7 @@ import { TopicSlotHook } from "../engine/TopicSlotHook";
 import { VocabHud, type VocabBeat } from "../engine/VocabHud";
 import { NOINK } from "../engine/ink";
 import { autoViewFromCamera, createLiveCharCard } from "../engine/liveChar";
-import type { ArmPose, DrawCharOpts, ModernExpr } from "../engine/modernChar";
+import type { ArmPose, DrawCharOpts, ModernExpr, MouthShape } from "../engine/modernChar";
 import { sampleLipSync } from "../engine/lipSync";
 import { applyKlausWorldShader, setKlausMood, type KlausMood } from "../engine/klausShade";
 import {
@@ -34,6 +34,7 @@ import {
 import type { EpisodeRenderProps, WordTiming } from "../engine/types";
 import wordsData from "../../episodes/ep02-angry-zen-v2/voice/words.json";
 import timelineData from "../../episodes/ep02-angry-zen-v2/voice/timeline.json";
+import mouthData from "../../episodes/ep02-angry-zen-v2/voice/mouth.json";
 import {
   ALEX_RAGE_AURA_CFG,
   ALEX_ZEN_CFG,
@@ -44,6 +45,7 @@ import { ZenGardenWorld, type ZenPhase } from "./ep02-angry-zen/ZenGardenWorld";
 export const EP02_ANGRY_ZEN_V2_FRAMES = timelineData.total_frames;
 const WORDS = wordsData as WordTiming[];
 const T = timelineData;
+const MOUTH = mouthData as { fps: number; open: number[]; speaking: number[] };
 
 type V2Phase =
   | "hook"
@@ -370,8 +372,8 @@ const HandheldPhoneProp: React.FC<{
   );
 };
 
-const HOOK_ZOOM_START = 2.30;
-const HOOK_ZOOM_END = 3.15;
+const HOOK_ZOOM_START = 2.40;
+const HOOK_ZOOM_END = 3.25;
 
 function getCamPose(t: number, phase: V2Phase): CamPose {
   if (phase === "hook") {
@@ -680,21 +682,30 @@ const SceneContent: React.FC<{ frame: number; fps: number }> = ({ frame, fps }) 
       : 0.65;
   const lip = sampleLipSync(WORDS, t, speechMood);
 
+  // Real 30fps vocal-formant audio-driven mouth envelope from ElevenLabs voice.wav
+  const mf = Math.max(0, Math.min(MOUTH.open.length - 1, frame));
+  const audioOpen = MOUTH.open[mf] ?? 0;
+  const audioSpeaking = (MOUTH.speaking[mf] ?? 0) === 1;
+  const isA2Sigh =
+    phase === "a2" && t >= T.a2_sigh_start && t <= T.a2_sigh_end;
+
   let expr: ModernExpr = "warm_smirk";
   let armPose: ArmPose = "hips";
   let actionPhase = 0.5;
   let sweat = false;
   let tremble = 0;
   let allowLipSync = true;
+  let useRoarMouth = false;
 
   if (phase === "hook") {
-    expr = t >= T.hook_lock + 0.15 ? "eager_grin" : "warm_smirk";
-    armPose = t >= T.hook_lock + 0.45 ? "point" : "hips";
+    expr = t >= T.hook_lock + 0.03 ? "eager_grin" : "warm_smirk";
+    armPose = t >= HOOK_ZOOM_START + 0.35 ? "point" : "hips";
   } else if (phase === "a1") {
-    expr = t >= 6.70 && t < 7.45 ? "angry_scowl" : "warm_smirk";
-    armPose = t >= 7.50 ? "point" : "hips";
+    expr = t >= T.a1_phrase + 2.1 && t < T.a1_end - 1.2 ? "angry_scowl" : "warm_smirk";
+    armPose = t >= T.a1_end - 1.3 ? "point" : "hips";
   } else if (phase === "a2") {
-    expr = "deadpan";
+    // Expressive eyes-closed exhale during the preserved ElevenLabs [sighs] breath!
+    expr = isA2Sigh ? "eyes_closed" : "deadpan";
     armPose = "idle";
   } else if (phase === "b1") {
     const splashT = T.b1_splash_t;
@@ -703,8 +714,13 @@ const SceneContent: React.FC<{ frame: number; fps: number }> = ({ frame, fps }) 
       armPose = "plead";
       sweat = true;
       allowLipSync = false;
-    } else if (t >= splashT + 0.85 && t < splashT + 2.9) {
-      expr = "angry_panic";
+    } else if (t >= splashT + 0.85 && t < splashT + 3.2) {
+      if (audioSpeaking && audioOpen > 0.72) {
+        expr = "furious_shout";
+        useRoarMouth = true;
+      } else {
+        expr = "angry_panic";
+      }
       armPose = "shove_both";
     } else {
       expr = "deadpan";
@@ -725,14 +741,20 @@ const SceneContent: React.FC<{ frame: number; fps: number }> = ({ frame, fps }) 
     if (t < pingT) {
       expr = "deadpan";
       armPose = "idle";
-    } else if (t < pingT + 0.95) {
+    } else if (t < pingT + 0.90) {
       expr = "shock";
       armPose = "plead";
       sweat = true;
       allowLipSync = false;
+    } else if (audioSpeaking && audioOpen > 0.72) {
+      // Peak intense shout ("BESIDE MYSELF", "FLIPPING THIS TABLE!") -> roaring articulated mouth!
+      expr = "furious_shout";
+      armPose = "shove_both";
+      sweat = true;
+      useRoarMouth = true;
     } else {
-      // Ironic Zen contrast: calm smile while crimson rage silhouette explodes beside him to the very end of C1!
-      expr = "warm_smirk";
+      // Ironic Zen contrast during quieter C1 beats & silent pauses: calm/scowling composure while rage aura explodes!
+      expr = audioSpeaking ? "angry_scowl" : "warm_smirk";
       armPose = "idle";
       sweat = true;
     }
@@ -752,8 +774,38 @@ const SceneContent: React.FC<{ frame: number; fps: number }> = ({ frame, fps }) 
     }
   }
 
-  const activeMouthShape = allowLipSync && lip.speaking ? lip.mouthShape : undefined;
-  const mouthOpen = allowLipSync && lip.speaking ? lip.mouthOpen : 0;
+  // Fuse real 30fps vocal-formant amplitude (`mouth.open[frame]`) with phoneme viseme geometry:
+  // - Silence frames (`!audioSpeaking` or `audioOpen <= 0.08`) -> `activeMouthShape = undefined`, `mouthOpen = 0` (cleanly closed resting expression!)
+  // - Loud B1/C1 shouts (`useRoarMouth`) -> `furious_shout` roaring mouth scaled directly by `audioOpen`
+  // - Preserved A2 `[sighs]` breath -> soft rounded exhale (`open ≈ 0.18`)
+  // - Normal speech -> multi-viseme width/round/teeth/fvBite driven by exact real `audioOpen`
+  let activeMouthShape: MouthShape | undefined;
+  let mouthOpen = 0;
+
+  if (isA2Sigh && audioOpen > 0.04) {
+    mouthOpen = audioOpen;
+    activeMouthShape = {
+      open: audioOpen,
+      width: 0.72,
+      round: 0.88,
+      teeth: 0,
+      fvBite: 0,
+      mood: -0.45,
+    };
+  } else if (allowLipSync && audioSpeaking && audioOpen > 0.08) {
+    mouthOpen = audioOpen;
+    if (!useRoarMouth) {
+      const base = lip.mouthShape;
+      activeMouthShape = {
+        open: audioOpen,
+        width: base?.width ?? 0.96 + audioOpen * 0.14,
+        round: base?.round ?? (audioOpen > 0.65 ? 0.30 : 0.16),
+        teeth: base?.teeth ?? (audioOpen > 0.32 ? 0.72 : 0.25),
+        fvBite: base?.fvBite ?? 0,
+        mood: speechMood,
+      };
+    }
+  }
 
   const idlePreset =
     phase === "b2"
@@ -764,8 +816,8 @@ const SceneContent: React.FC<{ frame: number; fps: number }> = ({ frame, fps }) 
 
   const motion = composeCharMotion(
     idlePersonality(worldT, idlePreset, 47),
-    beatNod(t - (T.hook_lock + 0.08), 1, 0.75, 0.58),
-    beatSigh(t - (T.a2_start + 5.1), 1.2, 0.78),
+    beatNod(t - (T.hook_lock + 0.06), 1, 0.75, 0.58),
+    beatSigh(t - T.a2_sigh_start, 0.75, 0.85),
     beatStartle(t - T.b1_splash_t, 0.8, 0.85),
     beatHeadShake(t - (T.b1_splash_t + 1.35), 1.15, 0.55),
     beatLeanIn(t - (T.pivot_start + 0.25), 1.2, 1, 0.48),
@@ -1191,21 +1243,21 @@ export const Ep02AngryZenV2: React.FC<EpisodeRenderProps> = ({
         }}
       />
 
-      {/* Inline Subtitle-Zone Word Spinner (0.00 - 2.45s, hands off seamlessly into Subtitles at same Y) */}
+      {/* Inline Subtitle-Zone Word Spinner (0.00 - 2.55s, hands off seamlessly into Subtitles at same Y) */}
       <TopicSlotHook
         targetId="angry"
         leadInText="STOP SAYING THIS WORD..."
-        exitStart={2.28}
-        exitDur={0.17}
+        exitStart={2.35}
+        exitDur={0.20}
       />
 
-      {/* Kinetic Subtitles starting cleanly on "Let's upgrade it..." (2.425s) + Redacted Tease */}
+      {/* Kinetic Subtitles starting cleanly on "Let's upgrade it — A1 to C1." (2.78s) + Redacted Tease */}
       {subtitles && (
         <Subtitles
           words={WORDS}
           position="bottom"
           maxWordsPerLine={4}
-          startAfterSec={2.42}
+          startAfterSec={2.45}
           maskRanges={[
             {
               startSec: T.tease_phrase,
