@@ -47,6 +47,45 @@ const WORDS = wordsData as WordTiming[];
 const T = timelineData;
 const MOUTH = mouthData as { fps: number; open: number[]; speaking: number[] };
 
+const MOUTH_KERNEL = [0.12, 0.22, 0.32, 0.22, 0.12] as const;
+
+/**
+ * Calm, smooth cartoon mouth sampler from real 30fps vocal-formant `MOUTH`:
+ * - Hysteresis: only closes to resting face on genuine pauses (>= 4 consecutive silent frames, ~133ms),
+ *   eliminating rapid 1-3 frame mouth/expression flicker between consecutive words.
+ * - 5-frame Gaussian/triangular smoothing kernel + compressed tasteful jaw range (0.0..0.58, cap 0.62)
+ *   so Alex articulates rhythmically with the voice without hyperactive jaw-slamming.
+ */
+function sampleCalmMouth(frame: number): { open: number; speaking: boolean } {
+  const len = MOUTH.open.length;
+  if (len === 0) return { open: 0, speaking: false };
+  const f = Math.max(0, Math.min(len - 1, frame));
+
+  // Check if `f` sits inside a contiguous silent run of >= 4 frames
+  let silentRun = 0;
+  if ((MOUTH.speaking[f] ?? 0) === 0) {
+    silentRun = 1;
+    for (let i = f - 1; i >= 0 && (MOUTH.speaking[i] ?? 0) === 0 && silentRun < 4; i--) {
+      silentRun++;
+    }
+    for (let i = f + 1; i < len && (MOUTH.speaking[i] ?? 0) === 0 && silentRun < 4; i++) {
+      silentRun++;
+    }
+  }
+  const isGenuinePause = silentRun >= 4;
+  if (isGenuinePause) {
+    return { open: 0, speaking: false };
+  }
+
+  let smoothRaw = 0;
+  for (let k = -2; k <= 2; k++) {
+    const idx = Math.max(0, Math.min(len - 1, f + k));
+    smoothRaw += (MOUTH.open[idx] ?? 0) * MOUTH_KERNEL[k + 2];
+  }
+  const compressed = Math.min(0.62, Math.pow(Math.max(0, Math.min(1, smoothRaw)), 0.85) * 0.58);
+  return { open: compressed, speaking: compressed > 0.06 };
+}
+
 type V2Phase =
   | "hook"
   | "a1"
@@ -682,20 +721,20 @@ const SceneContent: React.FC<{ frame: number; fps: number }> = ({ frame, fps }) 
       : 0.65;
   const lip = sampleLipSync(WORDS, t, speechMood);
 
-  // Real 30fps vocal-formant audio-driven mouth envelope from ElevenLabs voice.wav
-  const mf = Math.max(0, Math.min(MOUTH.open.length - 1, frame));
-  const audioOpen = MOUTH.open[mf] ?? 0;
-  const audioSpeaking = (MOUTH.speaking[mf] ?? 0) === 1;
+  // Calm 5-frame smoothed vocal-formant mouth envelope with 4-frame silence hysteresis
+  const calmMouth = sampleCalmMouth(frame);
+  const audioOpen = calmMouth.open;
+  const audioSpeaking = calmMouth.speaking;
   const isA2Sigh =
     phase === "a2" && t >= T.a2_sigh_start && t <= T.a2_sigh_end;
 
+  // Steady, readable per-beat expressions & arm poses (ZERO per-frame audio-threshold strobing!)
   let expr: ModernExpr = "warm_smirk";
   let armPose: ArmPose = "hips";
   let actionPhase = 0.5;
   let sweat = false;
   let tremble = 0;
   let allowLipSync = true;
-  let useRoarMouth = false;
 
   if (phase === "hook") {
     expr = t >= T.hook_lock + 0.03 ? "eager_grin" : "warm_smirk";
@@ -704,7 +743,7 @@ const SceneContent: React.FC<{ frame: number; fps: number }> = ({ frame, fps }) 
     expr = t >= T.a1_phrase + 2.1 && t < T.a1_end - 1.2 ? "angry_scowl" : "warm_smirk";
     armPose = t >= T.a1_end - 1.3 ? "point" : "hips";
   } else if (phase === "a2") {
-    // Expressive eyes-closed exhale during the preserved ElevenLabs [sighs] breath!
+    // Expressive eyes-closed exhale during the preserved ElevenLabs [sighs] breath
     expr = isA2Sigh ? "eyes_closed" : "deadpan";
     armPose = "idle";
   } else if (phase === "b1") {
@@ -715,13 +754,9 @@ const SceneContent: React.FC<{ frame: number; fps: number }> = ({ frame, fps }) 
       sweat = true;
       allowLipSync = false;
     } else if (t >= splashT + 0.85 && t < splashT + 3.2) {
-      if (audioSpeaking && audioOpen > 0.72) {
-        expr = "furious_shout";
-        useRoarMouth = true;
-      } else {
-        expr = "angry_panic";
-      }
-      armPose = "shove_both";
+      expr = "angry_scowl";
+      armPose = "hips";
+      sweat = true;
     } else {
       expr = "deadpan";
       armPose = "hips";
@@ -733,8 +768,8 @@ const SceneContent: React.FC<{ frame: number; fps: number }> = ({ frame, fps }) 
   } else if (phase === "b2") {
     const erupting = t >= T.b2_steam_t - 0.55;
     sweat = erupting;
-    tremble = erupting ? 0.22 : 0;
-    expr = erupting ? "nervous" : "deadpan";
+    tremble = erupting ? 0.16 : 0;
+    expr = erupting ? "angry_scowl" : "deadpan";
     armPose = t > T.b2_start + 3.0 ? "hips" : "idle";
   } else if (phase === "c1") {
     const pingT = T.c1_ping_t;
@@ -746,16 +781,10 @@ const SceneContent: React.FC<{ frame: number; fps: number }> = ({ frame, fps }) 
       armPose = "plead";
       sweat = true;
       allowLipSync = false;
-    } else if (audioSpeaking && audioOpen > 0.72) {
-      // Peak intense shout ("BESIDE MYSELF", "FLIPPING THIS TABLE!") -> roaring articulated mouth!
-      expr = "furious_shout";
-      armPose = "shove_both";
-      sweat = true;
-      useRoarMouth = true;
     } else {
-      // Ironic Zen contrast during quieter C1 beats & silent pauses: calm/scowling composure while rage aura explodes!
-      expr = audioSpeaking ? "angry_scowl" : "warm_smirk";
-      armPose = "idle";
+      // Steady, appealing controlled cartoon scowl while crimson rage aura explodes beside him (zero strobing!)
+      expr = "angry_scowl";
+      armPose = "hips";
       sweat = true;
     }
   } else if (phase === "tease") {
@@ -763,7 +792,7 @@ const SceneContent: React.FC<{ frame: number; fps: number }> = ({ frame, fps }) 
     expr = t >= T.tease_phrase ? "sinister_grin" : "suspicious";
     armPose = "hold_phone";
   } else {
-    // IRL Payoff: calm send tap on glowing phone -> serene tea-holding composure with sinister_grin!
+    // IRL Payoff: calm send tap on glowing phone -> serene tea-holding composure with sinister_grin
     expr = "sinister_grin";
     if (t < T.irl_start + 3.1) {
       armPose = "hold_phone";
@@ -774,37 +803,42 @@ const SceneContent: React.FC<{ frame: number; fps: number }> = ({ frame, fps }) 
     }
   }
 
-  // Fuse real 30fps vocal-formant amplitude (`mouth.open[frame]`) with phoneme viseme geometry:
-  // - Silence frames (`!audioSpeaking` or `audioOpen <= 0.08`) -> `activeMouthShape = undefined`, `mouthOpen = 0` (cleanly closed resting expression!)
-  // - Loud B1/C1 shouts (`useRoarMouth`) -> `furious_shout` roaring mouth scaled directly by `audioOpen`
-  // - Preserved A2 `[sighs]` breath -> soft rounded exhale (`open ≈ 0.18`)
-  // - Normal speech -> multi-viseme width/round/teeth/fvBite driven by exact real `audioOpen`
+  // Calm, cohesive 2D cartoon lip-sync:
+  // - Genuine pauses (>= 4 silent frames) -> resting closed expression (`activeMouthShape = undefined`)
+  // - Preserved A2 `[sighs]` -> soft rounded exhale (`open ~ 0.12..0.18`)
+  // - Speech -> 35% softened viseme flavor + 65% clean neutral cartoon oval/smile, fvBite disabled
   let activeMouthShape: MouthShape | undefined;
   let mouthOpen = 0;
 
-  if (isA2Sigh && audioOpen > 0.04) {
-    mouthOpen = audioOpen;
+  if (isA2Sigh) {
+    const sighOpen = Math.min(0.20, Math.max(0.08, (MOUTH.open[Math.min(MOUTH.open.length - 1, Math.max(0, frame))] ?? 0.14)));
+    mouthOpen = sighOpen;
     activeMouthShape = {
-      open: audioOpen,
-      width: 0.72,
-      round: 0.88,
+      open: sighOpen,
+      width: 0.78,
+      round: 0.78,
       teeth: 0,
       fvBite: 0,
-      mood: -0.45,
+      mood: -0.35,
     };
-  } else if (allowLipSync && audioSpeaking && audioOpen > 0.08) {
+  } else if (allowLipSync && audioSpeaking && audioOpen > 0.06) {
     mouthOpen = audioOpen;
-    if (!useRoarMouth) {
-      const base = lip.mouthShape;
-      activeMouthShape = {
-        open: audioOpen,
-        width: base?.width ?? 0.96 + audioOpen * 0.14,
-        round: base?.round ?? (audioOpen > 0.65 ? 0.30 : 0.16),
-        teeth: base?.teeth ?? (audioOpen > 0.32 ? 0.72 : 0.25),
-        fvBite: base?.fvBite ?? 0,
-        mood: speechMood,
-      };
-    }
+    const base = lip.mouthShape;
+    const vW = base?.width ?? 1.0;
+    const vR = base?.round ?? 0.24;
+    const vT = base?.teeth ?? 0.32;
+    const calmWidth = 0.96 * 0.65 + Math.max(0.76, Math.min(1.14, vW)) * 0.35;
+    const calmRound = 0.28 * 0.65 + Math.max(0.10, Math.min(0.68, vR)) * 0.35;
+    const calmTeeth = Math.min(0.52, (0.28 * 0.65 + vT * 0.35) * Math.min(1, audioOpen / 0.28));
+    const calmMood = Math.max(-0.42, Math.min(0.42, speechMood * 0.60));
+    activeMouthShape = {
+      open: audioOpen,
+      width: calmWidth,
+      round: calmRound,
+      teeth: calmTeeth,
+      fvBite: 0,
+      mood: calmMood,
+    };
   }
 
   const idlePreset =
