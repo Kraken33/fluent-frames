@@ -27,6 +27,10 @@ import {
   EP04_SCARED_BAKERY_FRAMES,
   Ep04ScaredBakery,
 } from "./episodes/ep04-scared-bakery/Ep04ScaredBakery";
+import {
+  EP04_SCARED_BAKERY_PARALLAX_FRAMES,
+  Ep04ScaredBakeryParallax,
+} from "./episodes/ep04-scared-bakery/Ep04ScaredBakeryParallax";
 
 const DEFAULT_PROPS: EpisodeRenderProps = {
   safeZone: "off",
@@ -94,6 +98,15 @@ export const RemotionRoot: React.FC = () => {
         id="Ep04ScaredBakery"
         component={Ep04ScaredBakery}
         durationInFrames={EP04_SCARED_BAKERY_FRAMES}
+        fps={VIDEO_SPEC.fps}
+        width={VIDEO_SPEC.width}
+        height={VIDEO_SPEC.height}
+        defaultProps={DEFAULT_PROPS}
+      />
+      <Composition
+        id="Ep04ScaredBakeryParallax"
+        component={Ep04ScaredBakeryParallax}
+        durationInFrames={EP04_SCARED_BAKERY_PARALLAX_FRAMES}
         fps={VIDEO_SPEC.fps}
         width={VIDEO_SPEC.width}
         height={VIDEO_SPEC.height}

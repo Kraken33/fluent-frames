@@ -19,6 +19,7 @@ episodes/*/**/_cache/
 
 # Image files
 *.png
+!public/episodes/*/bg/*.png
 *.jpg
 *.jpeg
 *.webp
