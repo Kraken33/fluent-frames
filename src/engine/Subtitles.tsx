@@ -3,11 +3,17 @@ import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "remotion";
 import { SAFE_ZONES } from "../../config/channel";
 import type { WordTiming } from "./types";
 
+export type SubtitleMaskStyle = "irl-gold" | "guess-tier";
+
 export type SubtitleMaskRange = {
   startSec: number;
   endSec: number;
-  /** Optional custom redacted block text (defaults to "████████") */
+  /** Optional custom redacted block text (defaults to "████████" for irl-gold, "[ ??? ]" for guess-tier) */
   label?: string;
+  /** Visual mask style: "irl-gold" (default, exclusive to IRL tease) or "guess-tier" (cool indigo blank) */
+  style?: SubtitleMaskStyle;
+  /** Optional inner left-to-right progress charge fill across `[startSec, endSec]` */
+  showProgress?: boolean;
 };
 
 export type SubtitleHideRange = {
@@ -28,6 +34,11 @@ type Props = {
   startAfterSec?: number;
   /** Optional time ranges during which subtitles stay completely hidden */
   hideRanges?: SubtitleHideRange[];
+  /**
+   * Optional Retention v3 choreography flag: flushes `accent` / `role: "reveal" | "bam"` words into
+   * their own isolated punchy chunk with a damped BAM pop spring (default: false for legacy compatibility).
+   */
+  isolateAccent?: boolean;
 };
 
 type Chunk = {
@@ -36,7 +47,16 @@ type Chunk = {
   end: number;
 };
 
-function groupWords(words: WordTiming[], maxWords: number, maxChars: number): Chunk[] {
+function isHighlightWord(w: WordTiming): boolean {
+  return Boolean(w.accent) || w.role === "reveal" || w.role === "bam";
+}
+
+function groupWords(
+  words: WordTiming[],
+  maxWords: number,
+  maxChars: number,
+  isolateAccent = false
+): Chunk[] {
   const chunks: Chunk[] = [];
   let cur: WordTiming[] = [];
   let charCount = 0;
@@ -58,12 +78,17 @@ function groupWords(words: WordTiming[], maxWords: number, maxChars: number): Ch
     const nextChars = charCount + (cur.length ? 1 : 0) + w.w.length;
     const prevEndedSentence =
       cur.length > 0 && /[.!?…:]$/.test(cur[cur.length - 1].w);
+    const accentBoundary =
+      isolateAccent &&
+      cur.length > 0 &&
+      isHighlightWord(cur[cur.length - 1]) !== isHighlightWord(w);
 
     if (
       cur.length >= maxWords ||
       (cur.length > 0 && nextChars > maxChars) ||
       gap > 0.42 ||
-      prevEndedSentence
+      prevEndedSentence ||
+      accentBoundary
     ) {
       flush();
     }
@@ -90,6 +115,7 @@ export const Subtitles: React.FC<Props> = ({
   maskRanges,
   startAfterSec,
   hideRanges,
+  isolateAccent = false,
 }) => {
   const frame = useCurrentFrame();
   const { fps, width, height } = useVideoConfig();
@@ -110,14 +136,17 @@ export const Subtitles: React.FC<Props> = ({
   );
 
   const chunks = useMemo(
-    () => groupWords(visibleWords, effMaxWords, effMaxChars),
-    [visibleWords, effMaxWords, effMaxChars]
+    () => groupWords(visibleWords, effMaxWords, effMaxChars, isolateAccent),
+    [visibleWords, effMaxWords, effMaxChars, isolateAccent]
   );
 
   if (startAfterSec !== undefined && t < startAfterSec) return null;
   if (hideRanges?.some((r) => t >= r.startSec && t < r.endSec)) return null;
 
-  const activeChunk = chunks.find((c) => t >= c.start - 0.04 && t <= c.end + 0.14);
+  // Prefer a chunk that has already started over an earlier finished chunk's +0.14s hang tail
+  const activeChunk =
+    chunks.find((c) => t >= c.start - 0.04 && t <= c.end) ??
+    chunks.find((c) => t >= c.start - 0.04 && t <= c.end + 0.14);
   const activeMaskRange =
     maskRanges?.find((r) => t >= r.startSec && t <= r.endSec) ?? null;
 
@@ -132,7 +161,7 @@ export const Subtitles: React.FC<Props> = ({
   // Collapse consecutive words overlapping the same maskRange into a single sleek redacted block
   type RenderToken =
     | { kind: "word"; item: WordTiming; key: string }
-    | { kind: "mask"; label: string; key: string };
+    | { kind: "mask"; range: SubtitleMaskRange; label: string; key: string };
 
   const tokens: RenderToken[] = [];
   if (activeChunk) {
@@ -145,9 +174,13 @@ export const Subtitles: React.FC<Props> = ({
         ) ?? null;
       if (matchedMask) {
         if (matchedMask !== lastMaskRef) {
+          const style = matchedMask.style ?? "irl-gold";
           tokens.push({
             kind: "mask",
-            label: matchedMask.label ?? "████████",
+            range: matchedMask,
+            label:
+              matchedMask.label ??
+              (style === "guess-tier" ? "[ ??? ]" : "████████"),
             key: `mask-${matchedMask.startSec}-${i}`,
           });
           lastMaskRef = matchedMask;
@@ -158,9 +191,13 @@ export const Subtitles: React.FC<Props> = ({
       }
     }
   } else if (activeMaskRange) {
+    const style = activeMaskRange.style ?? "irl-gold";
     tokens.push({
       kind: "mask",
-      label: activeMaskRange.label ?? "████████",
+      range: activeMaskRange,
+      label:
+        activeMaskRange.label ??
+        (style === "guess-tier" ? "[ ??? ]" : "████████"),
       key: `mask-solo-${activeMaskRange.startSec}`,
     });
   }
@@ -217,46 +254,109 @@ export const Subtitles: React.FC<Props> = ({
       >
         {tokens.map((tok) => {
           if (tok.kind === "mask") {
+            const maskStyle = tok.range.style ?? "irl-gold";
+            const isGuessMask = maskStyle === "guess-tier";
+            const rangeDur = Math.max(0.1, tok.range.endSec - tok.range.startSec);
+            const maskProgress = Math.max(
+              0,
+              Math.min(1, (t - tok.range.startSec) / rangeDur)
+            );
+            const timeLeft = tok.range.endSec - t;
+            const tremorX =
+              !isGuessMask && tok.range.showProgress && timeLeft >= 0 && timeLeft < 0.30
+                ? Math.sin(t * 72.0) * 2.0 * (1 - timeLeft / 0.30)
+                : 0;
+
             return (
               <span
                 key={tok.key}
                 style={{
                   position: "relative",
+                  overflow: "hidden",
                   display: "inline-flex",
                   alignItems: "center",
                   padding: "4px 20px",
                   borderRadius: 14,
-                  background: `linear-gradient(110deg, rgba(16, 20, 34, 0.94) ${Math.max(
-                    0,
-                    redactShimmerPct - 24
-                  ).toFixed(0)}%, rgba(255, 212, 92, 0.24) ${redactShimmerPct.toFixed(
-                    0
-                  )}%, rgba(16, 20, 34, 0.94) ${Math.min(
-                    100,
-                    redactShimmerPct + 24
-                  ).toFixed(0)}%)`,
-                  border: "2.5px solid rgba(255, 216, 92, 0.88)",
-                  color: `rgba(255, 224, 118, ${(0.84 + 0.16 * redactPulse).toFixed(3)})`,
+                  background: isGuessMask
+                    ? `linear-gradient(110deg, rgba(18, 25, 48, 0.94) ${Math.max(
+                        0,
+                        redactShimmerPct - 24
+                      ).toFixed(0)}%, rgba(124, 196, 255, 0.24) ${redactShimmerPct.toFixed(
+                        0
+                      )}%, rgba(18, 25, 48, 0.94) ${Math.min(
+                        100,
+                        redactShimmerPct + 24
+                      ).toFixed(0)}%)`
+                    : `linear-gradient(110deg, rgba(16, 20, 34, 0.94) ${Math.max(
+                        0,
+                        redactShimmerPct - 24
+                      ).toFixed(0)}%, rgba(255, 212, 92, 0.24) ${redactShimmerPct.toFixed(
+                        0
+                      )}%, rgba(16, 20, 34, 0.94) ${Math.min(
+                        100,
+                        redactShimmerPct + 24
+                      ).toFixed(0)}%)`,
+                  border: isGuessMask
+                    ? "2.5px solid rgba(124, 196, 255, 0.88)"
+                    : "2.5px solid rgba(255, 216, 92, 0.88)",
+                  color: isGuessMask
+                    ? `rgba(208, 236, 255, ${(0.86 + 0.14 * redactPulse).toFixed(3)})`
+                    : `rgba(255, 224, 118, ${(0.84 + 0.16 * redactPulse).toFixed(3)})`,
                   letterSpacing: "0.08em",
-                  transform: `scale(${(1 + 0.025 * redactPulse).toFixed(4)})`,
+                  transform: `translateX(${tremorX.toFixed(2)}px) scale(${(
+                    1 +
+                    0.025 * redactPulse
+                  ).toFixed(4)})`,
                   WebkitTextStroke: "0px transparent",
-                  textShadow: "0 0 14px rgba(255, 212, 74, 0.45)",
-                  boxShadow:
-                    "0 6px 0 #0b0a0e, 0 0 22px rgba(255, 206, 72, 0.35)",
+                  textShadow: isGuessMask
+                    ? "0 0 14px rgba(108, 188, 255, 0.45)"
+                    : "0 0 14px rgba(255, 212, 74, 0.45)",
+                  boxShadow: isGuessMask
+                    ? "0 6px 0 #0b0a0e, 0 0 20px rgba(92, 176, 255, 0.34)"
+                    : "0 6px 0 #0b0a0e, 0 0 22px rgba(255, 206, 72, 0.35)",
                 }}
               >
-                {tok.label}
+                {tok.range.showProgress && (
+                  <span
+                    style={{
+                      position: "absolute",
+                      left: 0,
+                      top: 0,
+                      bottom: 0,
+                      width: `${(maskProgress * 100).toFixed(1)}%`,
+                      background: isGuessMask
+                        ? "rgba(124, 196, 255, 0.20)"
+                        : "rgba(255, 212, 74, 0.22)",
+                      pointerEvents: "none",
+                    }}
+                  />
+                )}
+                <span style={{ position: "relative", zIndex: 1 }}>{tok.label}</span>
               </span>
             );
           }
 
           const { item } = tok;
           const isSpoken = t >= item.s - 0.02 && t <= item.e + 0.06;
-          const isVocab = Boolean(item.accent);
+          const isVocab = isHighlightWord(item);
+          const useBamSpring =
+            isVocab && (isolateAccent || item.role === "reveal" || item.role === "bam");
+          const wordAge = t - item.s;
+          const bamSpringScale =
+            useBamSpring && wordAge >= -0.02
+              ? 1 + 0.18 * Math.exp(-Math.max(0, wordAge) * 13.0) * Math.cos(Math.max(0, wordAge) * 24.0)
+              : isVocab && isSpoken
+              ? 1.07
+              : 1;
+          const bamRingFlash =
+            useBamSpring && wordAge >= 0 && wordAge < 0.14 ? 1 - wordAge / 0.14 : 0;
+
           const color = isVocab
             ? "#FFE24A"
             : isSpoken
-            ? "#8BE9FF"
+            ? item.role === "clue"
+              ? "#A8EEFF"
+              : "#8BE9FF"
             : "#FFFFFF";
           return (
             <span
@@ -267,16 +367,20 @@ export const Subtitles: React.FC<Props> = ({
                 padding: isVocab ? "2px 12px" : "0px 2px",
                 borderRadius: isVocab ? 12 : 0,
                 background: isVocab
-                  ? "rgba(255, 145, 0, 0.28)"
+                  ? `rgba(255, 145, 0, ${(0.28 + 0.22 * bamRingFlash).toFixed(3)})`
                   : "transparent",
                 border: isVocab
-                  ? "2.5px solid rgba(255, 224, 71, 0.85)"
+                  ? `2.5px solid ${
+                      bamRingFlash > 0.05
+                        ? "#FFFFFF"
+                        : "rgba(255, 224, 71, 0.85)"
+                    }`
                   : "none",
-                transform: isVocab && isSpoken ? "scale(1.07)" : "scale(1)",
+                transform: `scale(${bamSpringScale.toFixed(4)})`,
                 WebkitTextStroke: isLandscape ? "2.4px #0b0a0e" : "4px #0b0a0e",
                 paintOrder: "stroke fill",
                 textShadow: isVocab
-                  ? "0 5px 0 #0b0a0e, 0 0 18px rgba(255, 212, 42, 0.72)"
+                  ? `0 5px 0 #0b0a0e, 0 0 ${(18 + 14 * bamRingFlash).toFixed(0)}px rgba(255, 212, 42, 0.78)`
                   : "0 6px 0 #0b0a0e, 0 10px 22px rgba(0, 0, 0, 0.72)",
               }}
             >

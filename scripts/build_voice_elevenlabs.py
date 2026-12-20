@@ -1,21 +1,23 @@
 #!/usr/bin/env python3
 """
-Reusable ElevenLabs studio voiceover processor & Retention v2 gap-clamping pipeline.
+Reusable ElevenLabs studio voiceover processor (Retention v3 natural pacing + legacy v2 gap-clamping).
 
 Features:
   - Mandatory channel studio vocal signature (exact Ep01-Ep03 ElevenLabs chain:
     -0.8 semitones pitch/timbre shift with 1:1 tempo restore, broadcast EQ,
     dry-booth early reflections, optical compression, and soft analog tape warmth)
   - Energy-aware word-level timestamp alignment (`words.json`) & beat markers (`timeline.json`)
-  - Opt-in `--clamp-gaps <float>` (default `0.0` = disabled for 100% backwards-compatibility;
-    Retention v2 episodes pass `--clamp-gaps 0.18`) powered by `clamp_audio_gaps()`, which
-    detects inter-word silent gaps > `trigger_gap_sec` (0.22s), protects ~15ms around word
-    boundaries, trims excess silence down to `max_gap_sec` with a smooth 10ms raised-cosine
-    crossfade (zero clicks/pops), and shifts all subsequent word & timeline timestamps by
-    the exact trimmed sample delta.
+  - Retention v3 natural unclamped ElevenLabs pacing (`--clamp-gaps` defaults to `0.0` = disabled
+    so B1 learners keep natural breathing room; never strip pauses in v3!)
+  - Explicit `[GUESS:0.7]` / `[PAUSE:0.7]` inline marker parsing (`parse_guess_markers()` +
+    `insert_guess_pauses()`): strips markers before TTS/alignment, splices exact silent pauses at
+    word boundaries, offsets all subsequent word & timeline timestamps cleanly, and records
+    `guess_beats` in `timeline.json` (zero effect on legacy scripts without markers)
+  - Legacy opt-in `--clamp-gaps <float>` (default `0.0` = disabled; legacy v2 episodes can still
+    pass `--clamp-gaps 0.18`) powered by `clamp_audio_gaps()`.
 
-`clamp_audio_gaps` is pure NumPy and cleanly unit-testable in isolation without ffmpeg or
-any external API calls.
+`clamp_audio_gaps`, `parse_guess_markers`, and `insert_guess_pauses` are pure NumPy/Python and
+cleanly unit-testable in isolation without ffmpeg or any external API calls.
 """
 from __future__ import annotations
 
@@ -57,6 +59,201 @@ FFMPEG_VOCAL_CHAIN = (
 
 def clean_tok(s: str) -> str:
     return re.sub(r"[^a-z0-9']", "", s.lower())
+
+
+_GUESS_MARKER_RE = re.compile(r"\[\s*(GUESS|PAUSE)\s*:\s*([0-9]+(?:\.[0-9]+)?)\s*\]", re.IGNORECASE)
+
+
+def strip_guess_markers(text: str) -> str:
+    """Remove inline `[GUESS:0.7]` / `[PAUSE:0.7]` markers and normalize whitespace for TTS."""
+    cleaned = _GUESS_MARKER_RE.sub(" ", text)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def parse_guess_markers(text: str) -> tuple[str, list[dict[str, Any]]]:
+    """
+    Parse inline `[GUESS:X.XX]` or `[PAUSE:X.XX]` markers out of a script/span string.
+
+    Returns:
+        `(clean_text, markers)` where:
+          - `clean_text` has all markers removed (safe for TTS & alignment; identical to
+            `text` if no markers are present).
+          - `markers` is a list of dicts:
+            `{"kind": "guess" | "pause", "duration_sec": float, "after_word_offset": int}`
+            where `after_word_offset` is the count of non-`—` word tokens appearing BEFORE
+            the marker within `text` (0 = before the first word of the span).
+    """
+    if not _GUESS_MARKER_RE.search(text):
+        return text, []
+
+    markers: list[dict[str, Any]] = []
+    clean_parts: list[str] = []
+    word_count = 0
+    last_end = 0
+
+    for m in _GUESS_MARKER_RE.finditer(text):
+        seg = text[last_end : m.start()]
+        clean_parts.append(seg)
+        seg_tokens = [tok for tok in re.findall(r"[^\s]+", seg) if tok != "—"]
+        word_count += len(seg_tokens)
+
+        kind = m.group(1).lower()
+        dur = max(0.0, float(m.group(2)))
+        if dur > 0.0:
+            markers.append(
+                {
+                    "kind": kind,
+                    "duration_sec": round(dur, 4),
+                    "after_word_offset": word_count,
+                }
+            )
+        last_end = m.end()
+
+    clean_parts.append(text[last_end:])
+    clean_text = re.sub(r"\s+", " ", " ".join(p.strip() for p in clean_parts if p.strip())).strip()
+    return clean_text, markers
+
+
+def insert_guess_pauses(
+    audio: np.ndarray,
+    sr: int,
+    words: list[dict[str, Any]],
+    pauses: list[dict[str, Any]],
+    fade_sec: float = 0.008,
+) -> tuple[np.ndarray, list[dict[str, Any]], list[dict[str, Any]]]:
+    """
+    Splice exact silent pauses at specified word indices and offset all subsequent word
+    timestamps by the exact inserted sample delta.
+
+    Parameters:
+        audio: 1D mono `(N,)` or 2D `(C, N)` NumPy array.
+        sr: Sample rate in Hz.
+        words: Ordered word dicts with `('start', 'end')` or `('s', 'e')`.
+        pauses: List of dicts with `{"after_word_idx": int, "duration_sec": float,
+                optional "kind": str, optional "beat": str | None}` where `after_word_idx`
+                is the number of words BEFORE the pause (`0` = before word 0, `k` = between
+                word `k-1` and word `k`, `len(words)` = after final word).
+        fade_sec: Short cosine micro-fade (default 8ms) at splice boundaries for zero clicks.
+
+    Returns:
+        `(spliced_audio, shifted_words, guess_beats)` where `guess_beats` records exact
+        `start`, `end`, `duration`, `kind`, `beat`, and `reveal_word_idx` in output time.
+    """
+    arr = np.asarray(audio)
+    out_words = [dict(w) for w in words]
+    if not pauses or arr.shape[-1] == 0:
+        return arr.copy(), out_words, []
+
+    orig_dtype = arr.dtype
+    is_1d = arr.ndim == 1
+    work = arr[None, :] if is_1d else arr
+    work_f = work.astype(np.float64, copy=False)
+    n_channels, n_samples = work_f.shape
+    fade_n = max(0, int(round(float(fade_sec) * sr)))
+
+    # Normalize & sort insertion points by word index (preserving order on ties)
+    planned: list[tuple[int, int, int, float, str, str | None]] = []
+    for order_i, p in enumerate(pauses):
+        dur = float(p.get("duration_sec", 0.0))
+        if dur <= 0.0:
+            continue
+        w_idx = int(p.get("after_word_idx", 0))
+        w_idx = max(0, min(len(out_words), w_idx))
+
+        if len(out_words) == 0:
+            split_s = 0.0
+        elif w_idx == 0:
+            _, _, ws, _ = _get_word_bounds(out_words[0])
+            split_s = ws
+        elif w_idx >= len(out_words):
+            _, _, _, we = _get_word_bounds(out_words[-1])
+            split_s = we
+        else:
+            _, _, _, prev_e = _get_word_bounds(out_words[w_idx - 1])
+            _, _, next_s, _ = _get_word_bounds(out_words[w_idx])
+            split_s = 0.5 * (prev_e + next_s) if next_s >= prev_e else prev_e
+
+        split_sample = max(0, min(n_samples, int(round(split_s * sr))))
+        planned.append((w_idx, order_i, split_sample, dur, str(p.get("kind", "guess")), p.get("beat")))
+
+    if not planned:
+        return arr.copy(), out_words, []
+
+    planned.sort(key=lambda item: (item[0], item[2], item[1]))
+
+    chunks: list[np.ndarray] = []
+    pos = 0
+    cum_added = 0
+    word_shifts_samples = np.zeros(len(out_words), dtype=np.int64)
+    w_ptr = 0
+    guess_beats: list[dict[str, Any]] = []
+
+    for w_idx, _order_i, split_sample, _dur, kind, beat in planned:
+        split_clamped = max(pos, min(n_samples, split_sample))
+        while w_ptr < w_idx:
+            word_shifts_samples[w_ptr] = cum_added
+            w_ptr += 1
+
+        if split_clamped > pos:
+            seg = work_f[:, pos:split_clamped].copy()
+            # Micro-fade out of any preceding inserted silence so intermediate segments never click
+            if cum_added > 0:
+                fi = min(fade_n, seg.shape[-1] // 2)
+                if fi > 1:
+                    u_in = np.linspace(0.0, 1.0, fi, dtype=np.float64)[None, :]
+                    seg[:, :fi] *= 0.5 * (1.0 - np.cos(np.pi * u_in))
+            # Micro-fade into inserted silence to guarantee zero click
+            fo = min(fade_n, seg.shape[-1] // 2)
+            if fo > 1:
+                u_out = np.linspace(0.0, 1.0, fo, dtype=np.float64)[None, :]
+                seg[:, -fo:] *= 0.5 * (1.0 + np.cos(np.pi * u_out))
+            chunks.append(seg)
+
+        pause_n = max(1, int(round(_dur * sr)))
+        out_start_s = (split_clamped + cum_added) / float(sr)
+        out_end_s = (split_clamped + cum_added + pause_n) / float(sr)
+        chunks.append(np.zeros((n_channels, pause_n), dtype=np.float64))
+
+        beat_entry: dict[str, Any] = {
+            "kind": kind,
+            "start": round(out_start_s, 3),
+            "end": round(out_end_s, 3),
+            "duration": round(pause_n / float(sr), 3),
+            "reveal_word_idx": w_idx,
+        }
+        if beat:
+            beat_entry["beat"] = beat
+        guess_beats.append(beat_entry)
+
+        pos = split_clamped
+        cum_added += pause_n
+
+    while w_ptr < len(out_words):
+        word_shifts_samples[w_ptr] = cum_added
+        w_ptr += 1
+
+    if pos < n_samples:
+        tail_seg = work_f[:, pos:].copy()
+        fi = min(fade_n, tail_seg.shape[-1] // 2)
+        if fi > 1:
+            u = np.linspace(0.0, 1.0, fi, dtype=np.float64)[None, :]
+            tail_seg[:, :fi] *= 0.5 * (1.0 - np.cos(np.pi * u))
+        chunks.append(tail_seg)
+
+    spliced = np.concatenate(chunks, axis=-1) if chunks else np.zeros((n_channels, 0), dtype=np.float64)
+    if is_1d:
+        spliced = spliced[0]
+    spliced = spliced.astype(orig_dtype, copy=False)
+
+    for idx, w in enumerate(out_words):
+        delta_sec = float(word_shifts_samples[idx]) / float(sr)
+        if delta_sec == 0.0:
+            continue
+        sk, ek, ws, we = _get_word_bounds(w)
+        w[sk] = round(ws + delta_sec, 4)
+        w[ek] = round(we + delta_sec, 4)
+
+    return spliced, out_words, guess_beats
 
 
 def mark_accents(seg_words: list[dict[str, Any]], accent_phrases: list[str]) -> None:
@@ -289,10 +486,11 @@ def build_timeline(
     beat_order: list[str],
     total_dur: float,
     fps: int = 30,
-    extra_cues: dict[str, float | int] | None = None,
-) -> dict[str, float | int]:
+    extra_cues: dict[str, Any] | None = None,
+    guess_beats: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Derive sample-accurate `timeline.json` boundaries directly from final word timings."""
-    timeline: dict[str, float | int] = {}
+    timeline: dict[str, Any] = {}
     if extra_cues:
         timeline.update(extra_cues)
 
@@ -317,6 +515,14 @@ def build_timeline(
                 first_acc = ws
                 break
         timeline[f"{b}_phrase"] = round(first_acc, 3)
+
+    if guess_beats:
+        timeline["guess_beats"] = guess_beats
+        for gb in guess_beats:
+            beat_name = gb.get("beat")
+            if beat_name and f"{beat_name}_guess_start" not in timeline:
+                timeline[f"{beat_name}_guess_start"] = gb["start"]
+                timeline[f"{beat_name}_reveal_t"] = gb["end"]
 
     timeline["total_dur"] = round(total_dur, 3)
     timeline["total_frames"] = int(np.ceil(total_dur * fps))
@@ -352,8 +558,8 @@ def process_voice_file(
     quiz_split_s: float | None = None,
     quiz_extra_pause_s: float = 0.0,
     beat_order: list[str] | None = None,
-    extra_cues: dict[str, float | int] | None = None,
-) -> tuple[np.ndarray, list[dict[str, Any]], dict[str, float | int]]:
+    extra_cues: dict[str, Any] | None = None,
+) -> tuple[np.ndarray, list[dict[str, Any]], dict[str, Any]]:
     """Run the full ElevenLabs studio vocal chain, word alignment, and optional gap clamping."""
     raw = subprocess.check_output(
         [
@@ -387,18 +593,30 @@ def process_voice_file(
     all_words: list[dict[str, Any]] = []
     beat_word_indices: dict[str, int] = {}
     discovered_beats: list[str] = []
+    pending_pauses: list[dict[str, Any]] = []
 
     for s0, s1, text, accents, tag in spans:
+        clean_text, span_markers = parse_guess_markers(text)
         shift = quiz_extra_pause_s if (quiz_split_s is not None and s0 >= quiz_split_s) else 0.0
-        sw = align_span_energy(full, s0 + shift, s1 + shift, text, sr=SR)
+        base_word_idx = len(all_words)
+        sw = align_span_energy(full, s0 + shift, s1 + shift, clean_text, sr=SR)
         mark_accents(sw, accents)
         if tag and sw:
-            beat_word_indices[tag] = len(all_words)
+            beat_word_indices[tag] = base_word_idx
             if tag not in discovered_beats:
                 discovered_beats.append(tag)
+        for m in span_markers:
+            pending_pauses.append(
+                {
+                    "kind": m["kind"],
+                    "duration_sec": m["duration_sec"],
+                    "after_word_idx": base_word_idx + m["after_word_offset"],
+                    "beat": tag,
+                }
+            )
         all_words.extend(sw)
 
-    # Opt-in Retention v2 silence gap clamping (disabled when clamp_gaps <= 0)
+    # Legacy opt-in Retention v2 silence gap clamping (disabled by default in v3: clamp_gaps == 0.0)
     if clamp_gaps > 0.0:
         full, all_words = clamp_audio_gaps(
             full,
@@ -408,9 +626,22 @@ def process_voice_file(
             trigger_gap_sec=trigger_gap,
         )
 
+    # Retention v3 explicit [GUESS:X.X] / [PAUSE:X.X] splice (runs AFTER optional clamping so
+    # explicit guess pauses are NEVER stripped; no-op for legacy scripts without markers)
+    guess_beats: list[dict[str, Any]] = []
+    if pending_pauses:
+        full, all_words, guess_beats = insert_guess_pauses(full, SR, all_words, pending_pauses)
+
     total_dur = len(full) / float(SR)
     order = beat_order or discovered_beats
-    timeline = build_timeline(all_words, beat_word_indices, order, total_dur, extra_cues=extra_cues)
+    timeline = build_timeline(
+        all_words,
+        beat_word_indices,
+        order,
+        total_dur,
+        extra_cues=extra_cues,
+        guess_beats=guess_beats or None,
+    )
 
     os.makedirs(out_dir, exist_ok=True)
     write_wav(os.path.join(out_dir, "voice.wav"), full)
@@ -496,7 +727,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--clamp-gaps",
         type=float,
         default=0.0,
-        help="Opt-in max silent gap between consecutive words in seconds (default 0.0 = disabled; v2 uses 0.18).",
+        help=(
+            "Legacy opt-in max silent gap between consecutive words in seconds "
+            "(default 0.0 = DISABLED; Retention v3 preserves natural unclamped ElevenLabs "
+            "pacing for B1 learners — only pass e.g. 0.18 for legacy v2 episodes)."
+        ),
     )
     p.add_argument(
         "--trigger-gap",

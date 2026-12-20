@@ -304,6 +304,45 @@ export function setKlausMood(mood: KlausMood): void {
   KLAUS_UNIFORMS.uWorldGradAmt.value = m.worldGradAmt;
 }
 
+const _tmpColA = new THREE.Color();
+const _tmpColB = new THREE.Color();
+
+/**
+ * Smoothly interpolates all Klaus painterly shader uniforms between two moods (`alpha` in `[0, 1]`).
+ */
+export function blendKlausMood(fromMood: KlausMood, toMood: KlausMood, alpha: number): void {
+  const t = Math.max(0, Math.min(1, alpha));
+  if (t <= 0.0001) {
+    setKlausMood(fromMood);
+    return;
+  }
+  if (t >= 0.9999) {
+    setKlausMood(toMood);
+    return;
+  }
+  const a = MOODS[fromMood];
+  const b = MOODS[toMood];
+  const lerpN = (x: number, y: number) => x + (y - x) * t;
+  const lerpC = (dst: THREE.Color, hexA: string, hexB: string) => {
+    _tmpColA.set(hexA);
+    _tmpColB.set(hexB);
+    dst.copy(_tmpColA).lerp(_tmpColB, t);
+  };
+  lerpC(KLAUS_UNIFORMS.uCharBounceCol.value, a.charBounceCol, b.charBounceCol);
+  KLAUS_UNIFORMS.uCharBounceAmt.value = lerpN(a.charBounceAmt, b.charBounceAmt);
+  lerpC(KLAUS_UNIFORMS.uCharRimCol.value, a.charRimCol, b.charRimCol);
+  KLAUS_UNIFORMS.uCharRimAmt.value = lerpN(a.charRimAmt, b.charRimAmt);
+  lerpC(KLAUS_UNIFORMS.uCharShadowTint.value, a.charShadowTint, b.charShadowTint);
+  KLAUS_UNIFORMS.uCharShadowAmt.value = lerpN(a.charShadowAmt, b.charShadowAmt);
+  lerpC(KLAUS_UNIFORMS.uWorldShadowTint.value, a.worldShadowTint, b.worldShadowTint);
+  KLAUS_UNIFORMS.uWorldShadowAmt.value = lerpN(a.worldShadowAmt, b.worldShadowAmt);
+  lerpC(KLAUS_UNIFORMS.uWorldTermCol.value, a.worldTermCol, b.worldTermCol);
+  KLAUS_UNIFORMS.uWorldTermWarm.value = lerpN(a.worldTermWarm, b.worldTermWarm);
+  lerpC(KLAUS_UNIFORMS.uWorldLowCol.value, a.worldLowCol, b.worldLowCol);
+  lerpC(KLAUS_UNIFORMS.uWorldHighCol.value, a.worldHighCol, b.worldHighCol);
+  KLAUS_UNIFORMS.uWorldGradAmt.value = lerpN(a.worldGradAmt, b.worldGradAmt);
+}
+
 const CHAR_DECL = /* glsl */ `
 #include <common>
 uniform vec3 uCharBounceCol;

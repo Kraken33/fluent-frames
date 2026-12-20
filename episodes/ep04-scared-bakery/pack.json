@@ -1,0 +1,59 @@
+{
+  "pack_id": "ep04-scared-bakery",
+  "episode_code": "EP. 04",
+  "pack_code": "PACK #04",
+  "title": "Stop Saying Scared (Skip-A1 -> A2-C1 -> IRL) — Pastel Candy Bakery",
+  "base_word": "SCARED",
+  "cards": [
+    {
+      "beat_key": "a2",
+      "level": "A2",
+      "phrase": "nervous",
+      "phonetic": "/ˈnɜːrvəs/",
+      "part_of_speech": "adjective",
+      "meaning": "Worried and jumpy while waiting for something",
+      "example": "I get so nervous waiting for a reply.",
+      "sentence_template": "I get so {word} waiting for a reply."
+    },
+    {
+      "beat_key": "b1",
+      "level": "B1",
+      "phrase": "terrified",
+      "phonetic": "/ˈterɪfaɪd/",
+      "part_of_speech": "adjective",
+      "meaning": "Very scared — big, screaming fear",
+      "example": "I was terrified to check the kitchen.",
+      "sentence_template": "I was {word} to check the kitchen."
+    },
+    {
+      "beat_key": "b2",
+      "level": "B2",
+      "phrase": "petrified",
+      "phonetic": "/ˈpetrɪfaɪd/",
+      "part_of_speech": "adjective",
+      "meaning": "So scared you freeze like stone and cannot move",
+      "example": "I just stood there, totally petrified.",
+      "sentence_template": "I just stood there, totally {word}."
+    },
+    {
+      "beat_key": "c1",
+      "level": "C1",
+      "phrase": "scared out of my wits",
+      "phonetic": "/skerd aʊt əv maɪ wɪts/",
+      "part_of_speech": "idiom",
+      "meaning": "Wild, crazy panic when you cannot even think",
+      "example": "I was scared out of my wits!",
+      "sentence_template": "I was {word}!"
+    },
+    {
+      "beat_key": "irl",
+      "level": "IRL",
+      "phrase": "my soul left my body",
+      "phonetic": "/maɪ soʊl left maɪ ˈbɑːdi/",
+      "part_of_speech": "cultural idiom",
+      "meaning": "Real-life English when a surprise scares you so bad you feel like a ghost",
+      "example": "Bro, my soul left my body!",
+      "sentence_template": "Bro, {word}!"
+    }
+  ]
+}

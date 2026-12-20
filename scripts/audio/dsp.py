@@ -815,3 +815,204 @@ def synth_unlock_chime(sr=48000, dur=0.55):
     pk = float(np.max(np.abs(out))) + 1e-12
     out = out * (0.62 / pk)
     return out.astype(np.float32)
+
+
+# ---------------------------------------------------------------- Retention v3 Guess-Before-Reveal SFX
+def synth_guess_tension(sr=48000, dur=0.65, tier_idx=0, seed=710):
+    """
+    Subtle anticipation riser for Retention v3 mental-guess pauses (mono float32):
+      - Soft rising filtered pink-noise air inhale (320-1200 Hz -> 900-3400 Hz, u^2.1)
+      - 3 accelerating warm watch-detent micro-ticks buried cleanly under narration
+      - Ends with a crisp 15ms pre-impact silence vacuum so the following BAM slam hits harder
+    Peak strictly capped <= 0.30 for -15.0 LUFS / <= -1.2 dBTP headroom safety.
+    """
+    dur = max(0.18, float(dur))
+    tier_idx = max(0, min(4, int(tier_idx)))
+    n = max(64, int(round(dur * sr)))
+    r = rng(int(seed) + tier_idx * 31)
+    out = np.zeros(n, dtype=np.float64)
+
+    vac_n = min(n // 4, max(8, int(round(0.015 * sr))))
+    active_n = max(32, n - vac_n)
+    t_act = np.arange(active_n, dtype=np.float64) / sr
+    u = t_act / max(float(active_n - 1) / sr, 1e-6)
+
+    # 1. Rising pink-noise air inhale (dual-band crossfade for zero zipper artifacts)
+    X = np.fft.rfft(r.standard_normal(active_n))
+    freqs = np.maximum(np.fft.rfftfreq(active_n, 1.0 / sr), 30.0)
+    X *= freqs ** (-1.05 / 2.0)
+    pink = np.fft.irfft(X, active_n)
+    pink /= float(np.std(pink)) + 1e-12
+
+    low_b = _sr_butter_filt(pink, "bandpass", (320.0, 1200.0), sr, order=2)
+    high_b = _sr_butter_filt(pink, "bandpass", (900.0, 3400.0), sr, order=2)
+    sweep = (1.0 - u) * low_b + u * high_b
+
+    # Subtle upward pitch/energy scale across higher tiers
+    tier_boost = 0.86 + 0.055 * tier_idx
+    inhale_env = np.minimum(1.0, t_act / 0.025) * (0.14 + 0.86 * (u ** 2.1))
+    inhale = sweep * inhale_env
+    inhale /= float(np.max(np.abs(inhale))) + 1e-12
+    out[:active_n] += inhale * (0.19 * tier_boost)
+
+    # 2. Three accelerating subtle watch-detent ticks inside active window
+    active_dur = active_n / float(sr)
+    tick_fracs = (0.18, 0.56, 0.82)
+    for k, frac in enumerate(tick_fracs):
+        t_tick = frac * active_dur
+        pitch = -0.8 + tier_idx * 0.45 + k * 0.9
+        tick = _synth_detent_click(sr, r, pitch_semi=pitch, reverse=False)
+        tick_gain = (0.095 + 0.030 * k) * tier_boost
+        _add_mono(out[:active_n], tick, t_tick, sr, gain=tick_gain)
+
+    # High-pass >= 32 Hz on active region, smooth fade into the 15ms pre-impact vacuum
+    active_sig = _sr_butter_filt(out[:active_n], "highpass", 36.0, sr, order=2)
+    fi = min(active_n // 8, max(4, int(round(0.008 * sr))))
+    fo = min(active_n // 6, max(4, int(round(0.006 * sr))))
+    active_sig[:fi] *= ramp(fi)
+    active_sig[-fo:] *= ramp(fo)[::-1]
+
+    out[:] = 0.0
+    out[:active_n] = active_sig
+
+    pk = float(np.max(np.abs(out))) + 1e-12
+    target_pk = min(0.30, 0.24 + 0.015 * tier_idx)
+    if pk > target_pk:
+        out *= target_pk / pk
+    return out.astype(np.float32)
+
+
+def synth_bam_reveal(sr=48000, tier_idx=0, dur=0.38, seed=820):
+    """
+    Tactile 3-layer BAM reveal sting for Retention v3 (mono float32):
+      A) Pitch-drop sub-thump (110 + 18*tier Hz -> 52 Hz, LP 260 Hz, escalating weight)
+      B) Crisp band-passed card-snap transient (1.4-4.8 kHz) + tactile detent click
+      C) Editorial marimba/glass pop ascending in D-major pentatonic:
+         tier 0: D5 (587.33 Hz)
+         tier 1: E5 (659.25 Hz)
+         tier 2: F#5 (739.99 Hz)
+         tier 3: A5 (880.00 Hz)
+         tier 4 (C1): B5 + D6 unresolved tension dyad (987.77 + 1174.66 Hz) so ear craves IRL unlock
+    Peak strictly capped <= 0.58, HP >= 32 Hz.
+    """
+    dur = max(0.18, float(dur))
+    tier_idx = max(0, min(4, int(tier_idx)))
+    n = max(64, int(round(dur * sr)))
+    t = np.arange(n, dtype=np.float64) / sr
+    r = rng(int(seed) + tier_idx * 47)
+    out = np.zeros(n, dtype=np.float64)
+
+    # Layer A: Pitch-drop sub-thump
+    f_start = 110.0 + 18.0 * tier_idx
+    f_end = 52.0
+    f_inst = f_end + (f_start - f_end) * np.exp(-t / 0.022)
+    ph_sub = TAU * np.cumsum(f_inst) / sr
+    sub_atk = np.minimum(1.0, t / 0.0025)
+    sub = np.sin(ph_sub) * sub_atk * np.exp(-t / 0.058)
+    sub = _sr_butter_filt(sub, "lowpass", 260.0, sr, order=2)
+    sub /= float(np.max(np.abs(sub))) + 1e-12
+    sub_gain = 0.35 + (0.27 * tier_idx / 4.0)  # 0.35 -> 0.62
+    out += sub * sub_gain
+
+    # Layer B: Card-snap transient + tactile watch/card detent click
+    burst = r.standard_normal(n) * np.exp(-t / 0.0045)
+    snap = _sr_butter_filt(burst, "bandpass", (1400.0, 4800.0), sr, order=2)
+    snap /= float(np.max(np.abs(snap))) + 1e-12
+    out += snap * (0.24 + 0.02 * tier_idx)
+
+    detent = _synth_detent_click(sr, r, pitch_semi=0.5 + 0.6 * tier_idx, reverse=False)
+    _add_mono(out, detent, 0.0, sr, gain=0.28)
+
+    # Layer C: Ascending editorial marimba/glass pop (D5, E5, F#5, A5, B5+D6 tension dyad)
+    tier_notes = (
+        [(587.33, 1.00, 0.145)],                             # 0: D5
+        [(659.25, 1.00, 0.145)],                             # 1: E5
+        [(739.99, 1.00, 0.150)],                             # 2: F#5
+        [(880.00, 1.00, 0.155)],                             # 3: A5
+        [(987.77, 0.72, 0.170), (1174.66, 0.52, 0.160)],     # 4: B5 + D6 unresolved C1 tension
+    )
+    pop = np.zeros(n, dtype=np.float64)
+    atk_p = 0.5 - 0.5 * np.cos(np.pi * np.minimum(1.0, t / 0.004))
+    for freq, w, tau in tier_notes[tier_idx]:
+        tone = (
+            1.00 * np.sin(TAU * freq * t) * np.exp(-t / tau)
+            + 0.16 * np.sin(TAU * (freq * 2.0) * t) * np.exp(-t / (tau * 0.42))
+            + 0.045 * np.sin(TAU * (freq * 3.98) * t) * np.exp(-t / 0.018)
+        )
+        pop += w * atk_p * tone
+    pop = _sr_butter_filt(pop, "lowpass", 6400.0, sr, order=2)
+    pop /= float(np.max(np.abs(pop))) + 1e-12
+    out += pop * (0.42 + 0.03 * tier_idx)
+
+    # Clean HP >= 32 Hz, micro-attack & tail fade, strict peak ceiling <= 0.58
+    out = _sr_butter_filt(out, "highpass", 34.0, sr, order=2)
+    fi = min(n // 16, max(2, int(round(0.0015 * sr))))
+    fo = min(n // 4, max(8, int(round(0.025 * sr))))
+    out[:fi] *= ramp(fi)
+    out[-fo:] *= ramp(fo)[::-1]
+
+    pk = float(np.max(np.abs(out))) + 1e-12
+    target_pk = min(0.58, 0.46 + 0.03 * tier_idx)
+    out *= target_pk / pk
+    return out.astype(np.float32)
+
+
+def synth_irl_tease_bed(sr=48000, dur=3.5, seed=930):
+    """
+    Warm suspense bed for the redacted `[ ████████ ]` IRL tease window (mono float32):
+      - Warm D2 (73.42 Hz) fundamental pulse with gentle harmonic warmth
+      - Accelerating shimmer tremolo (2 Hz -> 7 Hz) building editorial curiosity
+      - Cuts cleanly to a 40ms silence vacuum at the end right before `synth_unlock_chime`
+    Peak strictly capped <= 0.35, HP >= 32 Hz.
+    """
+    dur = max(0.30, float(dur))
+    n = max(64, int(round(dur * sr)))
+    r = rng(int(seed))
+    out = np.zeros(n, dtype=np.float64)
+
+    vac_n = min(n // 5, max(16, int(round(0.040 * sr))))
+    active_n = max(48, n - vac_n)
+    t_act = np.arange(active_n, dtype=np.float64) / sr
+    active_dur = max(float(active_n - 1) / sr, 1e-6)
+    u = t_act / active_dur
+
+    # Accelerating modulation rate: 2 Hz -> 7 Hz
+    mod_rate = 2.0 + 5.0 * (u ** 1.45)
+    mod_ph = TAU * np.cumsum(mod_rate) / sr
+    pulse_lfo = 0.62 + 0.38 * np.sin(mod_ph)
+
+    # 1. Warm D2 (73.42 Hz) bass pulse + subtle octave D3 / fifth A3 body
+    d2_carrier = (
+        0.72 * np.sin(TAU * 73.42 * t_act)
+        + 0.22 * np.sin(TAU * 146.83 * t_act)
+        + 0.08 * np.sin(TAU * 220.00 * t_act)
+    )
+    d2_carrier = _sr_butter_filt(d2_carrier, "lowpass", 420.0, sr, order=2)
+    bed_env = np.minimum(1.0, t_act / 0.12) * (0.52 + 0.48 * (u ** 1.25))
+    d2_bed = d2_carrier * pulse_lfo * bed_env
+
+    # 2. Accelerating airy D-major shimmer (A4 + D5 + filtered airy dust)
+    shimmer_lfo = 0.50 + 0.50 * np.sin(mod_ph + 0.7)
+    tones = (
+        0.55 * np.sin(TAU * 440.00 * t_act)
+        + 0.45 * np.sin(TAU * 587.33 * t_act)
+        + 0.22 * np.sin(TAU * 880.00 * t_act)
+    )
+    air_noise = _sr_butter_filt(r.standard_normal(active_n), "bandpass", (1400.0, 4600.0), sr, order=2)
+    air_noise /= float(np.std(air_noise)) + 1e-12
+    shimmer = (tones * 0.22 + air_noise * 0.14) * shimmer_lfo * (0.15 + 0.85 * (u ** 1.8))
+
+    active_sig = d2_bed + shimmer
+    active_sig = _sr_butter_filt(active_sig, "highpass", 36.0, sr, order=2)
+
+    fi = min(active_n // 8, max(8, int(round(0.030 * sr))))
+    fo = min(active_n // 8, max(8, int(round(0.012 * sr))))
+    active_sig[:fi] *= ramp(fi)
+    active_sig[-fo:] *= ramp(fo)[::-1]
+
+    out[:active_n] = active_sig
+
+    pk = float(np.max(np.abs(out))) + 1e-12
+    if pk > 0.35:
+        out *= 0.35 / pk
+    return out.astype(np.float32)

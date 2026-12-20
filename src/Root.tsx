@@ -23,6 +23,10 @@ import {
   RETENTION_V2_PREVIEW_FRAMES,
   RetentionV2Preview,
 } from "./episodes/RetentionV2Preview";
+import {
+  EP04_SCARED_BAKERY_FRAMES,
+  Ep04ScaredBakery,
+} from "./episodes/ep04-scared-bakery/Ep04ScaredBakery";
 
 const DEFAULT_PROPS: EpisodeRenderProps = {
   safeZone: "off",
@@ -81,6 +85,15 @@ export const RemotionRoot: React.FC = () => {
         id="RetentionV2Preview"
         component={RetentionV2Preview}
         durationInFrames={RETENTION_V2_PREVIEW_FRAMES}
+        fps={VIDEO_SPEC.fps}
+        width={VIDEO_SPEC.width}
+        height={VIDEO_SPEC.height}
+        defaultProps={DEFAULT_PROPS}
+      />
+      <Composition
+        id="Ep04ScaredBakery"
+        component={Ep04ScaredBakery}
+        durationInFrames={EP04_SCARED_BAKERY_FRAMES}
         fps={VIDEO_SPEC.fps}
         width={VIDEO_SPEC.width}
         height={VIDEO_SPEC.height}

@@ -21,6 +21,8 @@ export type TopicSlotHookProps = {
   leadInText?: string;
   /** Optional punctuation suffix shown on the locked target word (default: "!") */
   lockedSuffix?: string;
+  /** Optional prefix prepended to every spinning reel word (e.g. "I'M " -> "I'M SCARED!") */
+  wordPrefix?: string;
   /** Timestamp when the inline pill smoothly fades out into normal Subtitles (default: 1.85s) */
   exitStart?: number;
   /** Duration of the smooth fade-out handoff into normal Subtitles (default: 0.22s) */
@@ -53,6 +55,7 @@ export const TopicSlotHook: React.FC<TopicSlotHookProps> = ({
   timing = REEL_TIMING,
   leadInText = "STOP SAYING THIS WORD...",
   lockedSuffix = "!",
+  wordPrefix = "",
   exitStart,
   exitDur,
 }) => {
@@ -134,9 +137,15 @@ export const TopicSlotHook: React.FC<TopicSlotHookProps> = ({
   const centerSlot = Math.round(pos);
   const visibleSlots = [centerSlot - 1, centerSlot, centerSlot + 1];
 
-  const PILL_W = 472;
+  const PILL_W = wordPrefix ? 560 : 472;
   const PILL_H = 112;
   const ROW_STEP_Y = 92;
+
+  const getWordFontSize = (text: string) => {
+    const len = text.length;
+    return len >= 14 ? 42 : len >= 12 ? 46 : len >= 10 ? 50 : len >= 8 ? 54 : 62;
+  };
+  const lockedWinnerText = `${wordPrefix}${TOPIC_REEL[targetIndex].word}${lockedSuffix}`;
 
   return (
     <AbsoluteFill
@@ -148,29 +157,31 @@ export const TopicSlotHook: React.FC<TopicSlotHookProps> = ({
         fontFamily: '"Arial Black", "Montserrat", "Inter", system-ui, sans-serif',
       }}
     >
-      {/* Hidden inline SVG filter for vertical-only word motion blur */}
-      <svg
-        width={0}
-        height={0}
-        style={{ position: "absolute", pointerEvents: "none" }}
-        aria-hidden="true"
-      >
-        <defs>
-          <filter
-            id={blurFilterId}
-            x="-5%"
-            y="-40%"
-            width="110%"
-            height="180%"
-            colorInterpolationFilters="sRGB"
-          >
-            <feGaussianBlur
-              in="SourceGraphic"
-              stdDeviation={`0 ${blurY.toFixed(2)}`}
-            />
-          </filter>
-        </defs>
-      </svg>
+      {/* Hidden inline SVG filter mounted ONLY while high-speed vertical motion blur is active */}
+      {applyMotionBlur && !isLocked && (
+        <svg
+          width={0}
+          height={0}
+          style={{ position: "absolute", pointerEvents: "none" }}
+          aria-hidden="true"
+        >
+          <defs>
+            <filter
+              id={blurFilterId}
+              x="-5%"
+              y="-40%"
+              width="110%"
+              height="180%"
+              colorInterpolationFilters="sRGB"
+            >
+              <feGaussianBlur
+                in="SourceGraphic"
+                stdDeviation={`0 ${blurY.toFixed(2)}`}
+              />
+            </filter>
+          </defs>
+        </svg>
+      )}
 
       {/* Stacked container cleanly centered at x = 540 inside SAFE_ZONES.combined */}
       <div
@@ -265,13 +276,14 @@ export const TopicSlotHook: React.FC<TopicSlotHookProps> = ({
               position: "relative",
               width: PILL_W,
               height: PILL_H,
+              display: isLocked ? "flex" : "block",
+              alignItems: isLocked ? "center" : undefined,
+              justifyContent: isLocked ? "center" : undefined,
               borderRadius: 22,
               overflow: "hidden",
               background: isLocked
-                ? "linear-gradient(180deg, rgba(46, 30, 10, 0.84) 0%, rgba(28, 20, 12, 0.90) 100%)"
-                : "linear-gradient(180deg, rgba(22, 19, 26, 0.82) 0%, rgba(14, 13, 20, 0.88) 100%)",
-              backdropFilter: "blur(14px) saturate(1.2)",
-              WebkitBackdropFilter: "blur(14px) saturate(1.2)",
+                ? "linear-gradient(180deg, rgba(46, 30, 10, 0.92) 0%, rgba(24, 17, 11, 0.96) 100%)"
+                : "linear-gradient(180deg, rgba(20, 18, 26, 0.90) 0%, rgba(12, 11, 18, 0.94) 100%)",
               border: isLocked
                 ? "3.5px solid #FFE24A"
                 : "3px solid rgba(255, 224, 71, 0.82)",
@@ -281,91 +293,104 @@ export const TopicSlotHook: React.FC<TopicSlotHookProps> = ({
               boxSizing: "border-box",
             }}
           >
-            {/* 3 visible vertically cycling words */}
-            {visibleSlots.map((slot) => {
-              const offset = slot - pos;
-              if (Math.abs(offset) > 1.45) return null;
+            {isLocked ? (
+              /* Plain static centered locked winner (zero nested compositor layers / zero tile drops!) */
+              <span
+                style={{
+                  fontSize: getWordFontSize(lockedWinnerText),
+                  fontWeight: 900,
+                  letterSpacing: "0.02em",
+                  lineHeight: 1,
+                  color: "#FFE24A",
+                  WebkitTextStroke: "4px #0b0a0e",
+                  paintOrder: "stroke fill",
+                  textShadow:
+                    "0 5px 0 #0b0a0e, 0 0 18px rgba(255, 212, 42, 0.72)",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {lockedWinnerText}
+              </span>
+            ) : (
+              <>
+                {/* 3 visible vertically cycling words */}
+                {visibleSlots.map((slot) => {
+                  const offset = slot - pos;
+                  if (Math.abs(offset) > 1.65) return null;
 
-              const topicIdx =
-                (((targetIndex - timing.TOTAL_STEPS + slot) % N) + N) % N;
-              const topic = TOPIC_REEL[topicIdx];
-              const isLockedWinner = isLocked && slot === timing.TOTAL_STEPS;
-              const displayWord = isLockedWinner
-                ? `${topic.word}${lockedSuffix}`
-                : topic.word;
+                  const topicIdx =
+                    (((targetIndex - timing.TOTAL_STEPS + slot) % N) + N) % N;
+                  const topic = TOPIC_REEL[topicIdx];
+                  const displayWord = `${wordPrefix}${topic.word}`;
 
-              const yOffset = offset * ROW_STEP_Y;
-              const dist = Math.abs(offset);
-              const rowScale = 1 - clamp(dist * 0.14, 0, 0.22);
-              const rowOpacity = clamp(1 - dist * 0.72, 0.18, 1);
+                  const yOffset = offset * ROW_STEP_Y;
+                  const dist = Math.abs(offset);
+                  const rowScale = 1 - clamp(dist * 0.14, 0, 0.22);
+                  const rowOpacity = clamp(1 - dist * 0.72, 0.18, 1);
 
-              const len = displayWord.length;
-              const fontSize = len >= 10 ? 48 : len >= 8 ? 54 : 62;
+                  return (
+                    <div
+                      key={slot}
+                      style={{
+                        position: "absolute",
+                        left: 0,
+                        right: 0,
+                        top: PILL_H / 2 + yOffset - 42,
+                        height: 84,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        transform: `scale(${rowScale.toFixed(4)})`,
+                        opacity: rowOpacity,
+                        filter: applyMotionBlur ? `url(#${blurFilterId})` : undefined,
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontSize: getWordFontSize(displayWord),
+                          fontWeight: 900,
+                          letterSpacing: "0.02em",
+                          lineHeight: 1,
+                          color: "#FFF8DF",
+                          WebkitTextStroke: "4px #0b0a0e",
+                          paintOrder: "stroke fill",
+                          textShadow: "0 5px 0 #0b0a0e",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {displayWord}
+                      </span>
+                    </div>
+                  );
+                })}
 
-              return (
+                {/* Soft top & bottom inner glass feather mask during spin */}
                 <div
-                  key={slot}
                   style={{
                     position: "absolute",
                     left: 0,
                     right: 0,
-                    top: PILL_H / 2 + yOffset - 42,
-                    height: 84,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    transform: `scale(${rowScale.toFixed(4)})`,
-                    opacity: rowOpacity,
-                    filter: applyMotionBlur ? `url(#${blurFilterId})` : undefined,
-                    willChange: "transform",
+                    top: 0,
+                    height: 24,
+                    background:
+                      "linear-gradient(180deg, rgba(16, 14, 20, 0.84) 0%, rgba(16, 14, 20, 0) 100%)",
+                    pointerEvents: "none",
                   }}
-                >
-                  <span
-                    style={{
-                      fontSize,
-                      fontWeight: 900,
-                      letterSpacing: "0.02em",
-                      lineHeight: 1,
-                      color: isLockedWinner ? "#FFE24A" : "#FFF8DF",
-                      WebkitTextStroke: "4px #0b0a0e",
-                      paintOrder: "stroke fill",
-                      textShadow: isLockedWinner
-                        ? "0 5px 0 #0b0a0e, 0 0 18px rgba(255, 212, 42, 0.72)"
-                        : "0 5px 0 #0b0a0e",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {displayWord}
-                  </span>
-                </div>
-              );
-            })}
-
-            {/* Soft top & bottom inner glass feather mask */}
-            <div
-              style={{
-                position: "absolute",
-                left: 0,
-                right: 0,
-                top: 0,
-                height: 24,
-                background:
-                  "linear-gradient(180deg, rgba(16, 14, 20, 0.84) 0%, rgba(16, 14, 20, 0) 100%)",
-                pointerEvents: "none",
-              }}
-            />
-            <div
-              style={{
-                position: "absolute",
-                left: 0,
-                right: 0,
-                bottom: 0,
-                height: 24,
-                background:
-                  "linear-gradient(0deg, rgba(16, 14, 20, 0.84) 0%, rgba(16, 14, 20, 0) 100%)",
-                pointerEvents: "none",
-              }}
-            />
+                />
+                <div
+                  style={{
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: 24,
+                    background:
+                      "linear-gradient(0deg, rgba(16, 14, 20, 0.84) 0%, rgba(16, 14, 20, 0) 100%)",
+                    pointerEvents: "none",
+                  }}
+                />
+              </>
+            )}
           </div>
 
           {/* Right inward chevron ◂ */}

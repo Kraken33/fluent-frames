@@ -108,11 +108,12 @@ export function createCharNormalMap(compactHead = false): THREE.CanvasTexture {
 export function createLiveCharCard(
   cfg: ModernCharConfig,
   emissiveIntensity = 0.10,
-  flat2D = false
+  flat2D = false,
+  supersample = 3
 ): LiveCharCard {
-  // 3× supersampled offscreen vector canvas (1800×3000 -> 600×1000 logical design space)
-  // Produces razor-smooth anti-aliased Bézier contours even on extreme portrait close-ups!
-  const SUPERSAMPLE = 3;
+  // Supersampled offscreen vector canvas (default 3× -> 1800×3000 for hero close-ups;
+  // pass 2 for secondary Tier-1 NPCs to cut Canvas2D redraw & upload cost by ~55%).
+  const SUPERSAMPLE = Math.max(1, Math.min(4, Math.round(supersample)));
   const canvas = document.createElement("canvas");
   canvas.width = 600 * SUPERSAMPLE;
   canvas.height = 1000 * SUPERSAMPLE;

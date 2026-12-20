@@ -108,3 +108,48 @@ export const RETENTION_V2 = {
   /** 5 CEFR cards (A1-C1) + 1 bonus IRL card (5-card legacy packs remain supported) */
   packCardCount: 6,
 } as const;
+
+/**
+ * Retention Format v3 ("Skip-A1 + Context -> Word -> Construction Mini-Skits") defaults.
+ * Preserves natural, lively unclamped voiceover pacing (ZERO artificial quiz pauses or gap clamping)
+ * and pairs universal everyday-life mini-skits with Cloze-Sentence Slot-In cards and 3D hero props.
+ * Backwards-compatible alongside legacy v1/v2 episodes (ep01-ep03, ep02-angry-zen-v2).
+ */
+export const RETENTION_V3 = {
+  /** Target runtime window in seconds (strict >60s floor, <=75s TikTok Creator Rewards ceiling) */
+  targetDurationRangeSec: [66, 71],
+  /** Calibrated for natural unclamped Qwen3/ElevenLabs cadence (~2.34 wps -> 66-71s, zero quiz pauses) */
+  targetWordCountRange: [158, 166],
+  /** NEVER strip or clamp natural voiceover pauses in v3 (null = disabled) */
+  clampGapsSec: null,
+  /** ZERO artificial quiz/trainer silence pauses — keep natural lively flow */
+  artificialGuessPauses: false,
+  /** Skip A1 immediately after Word Picker lock (everyone knows A1); jump straight to A2 -> IRL */
+  skippedLevels: ["A1"] as readonly CefrLevel[],
+  /** Proven 0-1.85s editorial Word Picker + instant A1 strike-through handoff */
+  hookDurationSec: 3.6,
+  /** Maximum timestamp (seconds) by which the first upgrade skit (A2) must begin */
+  firstNewVocabStartMaxSec: 5.5,
+  /** Maximum timestamp (seconds) by which the first upgrade word (A2) slots into the Cloze card */
+  firstNewVocabRevealMaxSec: 13.0,
+  /** Top card presentation mode: Cloze construction with blank slot -> word snaps in at revealSec */
+  cardMode: "cloze-slot-in" as const,
+  /** Earlier mid-video stakes pivot window directly intercepting the ~24s AVD cliff */
+  midPivotWindowSec: [24, 30],
+  /** Redacted "[ ████████ ]" tease window holding viewers into the final IRL payoff */
+  redactedTeaseWindowSec: [55, 62],
+  /** Minimum fraction of total runtime before the golden IRL payoff unlocks */
+  irlUnlockMinPct: 0.84,
+  /** Maximum CEFR complexity for all narration, setups, and glosses (never explain C1 with C1) */
+  narrationCefrCeiling: "B1" as CefrLevel,
+  /** Mandatory universal everyday-life scenarios (ban niche corporate/office defaultism) */
+  scenarioScope: "universal-everyday",
+  /** Tier-1 production: single ironic 3D world + dynamic cuts + reusable NPCs + concrete hero props */
+  productionTier: "tier1-single-world-skits",
+  /** Zero spoken subscribe/like CTA; silent safe-zone prompt pill in final 3s + 0ms hard cut */
+  spokenOutroCta: false,
+  /** Cultural/real-life native bonus tier label (never cannibalizing C1 synonyms) */
+  bonusTierLabel: "IRL",
+  /** 4 upgrade CEFR cards (A2-C1) + 1 bonus IRL card (legacy 5/6-card packs remain supported) */
+  packCardCount: 5,
+} as const;

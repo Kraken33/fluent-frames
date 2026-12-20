@@ -67,7 +67,8 @@ export type ArmPose =
   | "hold_mug"
   | "grip_rail"
   | "pull_overhead"
-  | "climb_ladder";
+  | "climb_ladder"
+  | "shush";
 
 export type CharPosture = "standing" | "seated" | "crawling" | "kneeling" | "lying";
 
@@ -5558,6 +5559,15 @@ export function drawModernChar(
   } else if (drawLegs && isKneeling) {
     drawKneelingLegNode(ctx, cx, hipY, soleY, cfg.pantsColor, isProfile, true);
     drawKneelingLegNode(ctx, cx, hipY, soleY, cfg.pantsColor, isProfile, false);
+  } else if (drawLegs && isSeated) {
+    // Draw seated legs cleanly BEHIND the front torso/hoodie layer (never overlapping the hoodie front!)
+    if (isProfile) {
+      drawSeatedLegNode(ctx, cx + 18, hipY - 8, soleY, cfg.pantsColor, true, true, true);
+      drawSeatedLegNode(ctx, cx - 2, hipY, soleY, cfg.pantsColor, true, true, false);
+    } else {
+      drawSeatedLegNode(ctx, cx + 48, hipY - 12, soleY, cfg.pantsColor, false, true, true);
+      drawSeatedLegNode(ctx, cx - 48, hipY - 12, soleY, cfg.pantsColor, false, false, false);
+    }
   }
 
   // ---- UPPER-BODY TRANSFORM (pivoted at PELVIS so torso/arms/head lean & squash while feet stay glued to floor!) ----
@@ -5718,6 +5728,9 @@ export function drawModernChar(
     const wrX = cx + 56 + pull * 8;
     const wrY = shY - 355 + pull * 145;
     drawArmNode(ctx, farShX, shY, elX, elY, wrX, wrY, cfg.topColor, cfg.skin, true, cfg.wristband);
+  } else if (armPose === "shush") {
+    // Relaxed supporting far arm tucked slightly back while near hand holds finger to lips in Layer 6
+    drawArmNode(ctx, farShX, shY, farShX + 38, shY + 114, farShX + 24, shY + 218, cfg.topColor, cfg.skin, true, cfg.wristband);
   } else if (armPose === "climb_ladder") {
     // Hand-over-hand ladder descent (reaching up/in onto steel ladder rails & rungs!)
     const cArm = Math.sin(actionPhase * Math.PI * 2);
@@ -5785,18 +5798,6 @@ export function drawModernChar(
   if (hasHoodieSandwich && drawTorso) {
     // Layer 3C: Front folded hoodie collar (or back hood drape) cleanly OVER the neck base!
     drawHoodieCollarLayer(ctx, cfg, cx, torsoTop, isProfile, isBack, turn34, effBreath, pitch, isBack34, profileBlend, backT);
-  }
-
-  // When seated, draw bent thighs/knees cleanly overlapping lower hem so sitting posture reads 100% naturally!
-  if (drawLegs && isSeated) {
-    if (isProfile) {
-      // Far seated leg slightly forward for crisp depth separation, near leg cleanly over hip!
-      drawSeatedLegNode(ctx, cx + 18, hipY - 8, soleY, cfg.pantsColor, true, true, true);
-      drawSeatedLegNode(ctx, cx - 2, hipY, soleY, cfg.pantsColor, true, true, false);
-    } else {
-      drawSeatedLegNode(ctx, cx + 48, hipY - 12, soleY, cfg.pantsColor, false, true, true);
-      drawSeatedLegNode(ctx, cx - 48, hipY - 12, soleY, cfg.pantsColor, false, false, false);
-    }
   }
 
   // ---- 4. NEAR ARM NODE (pivoted at near shoulder, layered cleanly OVER torso!) ----
@@ -6099,6 +6100,8 @@ export function drawModernChar(
     const wrX = cx - 54 - pull * 8;
     const wrY = shY - 350 + pull * 145;
     drawArmNode(ctx, nearShX, shY + 4, elX, elY, wrX, wrY, cfg.topColor, cfg.skin, false, null);
+  } else if (armPose === "shush") {
+    // Near arm deferred to Layer 6 (FOREGROUND CONTACT LAYER, AFTER head) so shush finger rests cleanly OVER lips!
   } else if (armPose === "climb_ladder") {
     // Hand-over-hand ladder descent (near arm gripping opposite rung!)
     const cArm = Math.sin(actionPhase * Math.PI * 2);
@@ -6187,9 +6190,60 @@ export function drawModernChar(
     }
   } // end drawHeadNeck
 
-  // ---- 6. FOREGROUND CONTACT LAYER (lifted near-arm mug/hand passing cleanly IN FRONT of chin/collar!) ----
+  // ---- 6. FOREGROUND CONTACT LAYER (lifted near-arm mug/hand or shush finger passing cleanly IN FRONT of chin/lips!) ----
   if (drawNearArm && armPose === "hold_mug" && mugState && mugState.handSide !== "far" && mugState.y < torsoTop + 55) {
     drawCeramicMugContact(ctx, nearShX, shY + 6, mugState, cfg.topColor, cfg.skin, false, null);
+  } else if (drawNearArm && armPose === "shush") {
+    const sinHead = hasContinuousYaw ? Math.sin(wrapAnglePi(continuousHeadTheta)) : 0;
+    const mouthX = neckX + headShiftX * 14 + 66 * sinHead;
+    const mouthY = neckY - 62;
+    const shushBob = Math.sin(actionPhase * Math.PI * 2) * 3.5;
+    const wrX = mouthX - 2;
+    const wrY = mouthY + 34 + shushBob;
+    const elX = nearShX + 38;
+    const elY = shY + 34;
+    drawArmNode(ctx, nearShX, shY + 6, elX, elY, wrX, wrY, cfg.topColor, cfg.skin, false, null, true);
+    // Sculpted "SHHH!" hand with curled fist + tall crisp upright index finger directly over lips
+    ctx.save();
+    ctx.translate(wrX, wrY);
+    ctx.rotate(effHeadTilt * 0.6 - 0.06);
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.fillStyle = cfg.skin;
+    ctx.strokeStyle = CHAR_INK;
+    ctx.lineWidth = OUTER_INK * 0.86;
+    // Curled fingers / palm base
+    ctx.beginPath();
+    ctx.ellipse(2, 2, 18, 15, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Subtle knuckle fold lines on curled fingers
+    ctx.strokeStyle = shadeHex(cfg.skin, 0.72);
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(8, -6);
+    ctx.lineTo(15, -4);
+    ctx.moveTo(9, 2);
+    ctx.lineTo(16, 3);
+    ctx.stroke();
+    // Upright index finger pressing vertically over center of lips
+    ctx.fillStyle = cfg.skin;
+    ctx.strokeStyle = CHAR_INK;
+    ctx.lineWidth = OUTER_INK * 0.86;
+    ctx.beginPath();
+    ctx.moveTo(-7, -4);
+    ctx.lineTo(-7, -50);
+    ctx.bezierCurveTo(-7, -62, 7, -62, 7, -50);
+    ctx.lineTo(7, -4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Crisp side thumb resting neatly against fist
+    ctx.beginPath();
+    ctx.ellipse(-12, 2, 7, 11, -0.35, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
   }
 
   if (useGroundedStandingIK) {

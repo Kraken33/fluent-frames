@@ -456,3 +456,260 @@ export function applyCamPose(camera: THREE.Camera, pose: CamPose): void {
     pCam.updateProjectionMatrix();
   }
 }
+
+// ============================================================================
+// 5. RETENTION V3: GUESS-BEFORE-REVEAL PUNCH & MINI-SKIT SHOT LIST
+// ============================================================================
+
+export type GuessRevealCamOpts = {
+  /** Duration of slow anticipation creep-in before `revealSec` (default: 0.55s) */
+  anticipationDur?: number;
+  /** Intensity tier 0..4 (A1/A2 -> C1) or 5 (IRL), scaling punch & micro-shake (default: 1) */
+  tierIdx?: number;
+  /** Optional subtle pullback wind-up in the final 0.15s right before BAM (default: false) */
+  windupPull?: boolean;
+};
+
+export type GuessRevealCamDelta = {
+  /** Multiplicative camera distance factor (< 1 pushes in, > 1 pulls out) */
+  distMul: number;
+  /** Additive vertical FOV delta in degrees */
+  fovDelta: number;
+  /** Additive world-space XY micro-shake `[dx, dy]` */
+  shake: [number, number];
+  /** Additive Dutch roll kick in radians */
+  rollDelta: number;
+  /** 0..1 brief bloom/impact impulse peaking during the first 3 frames after `revealSec` */
+  impactFlash: number;
+};
+
+/**
+ * Pure additive camera anticipation -> BAM payoff helper for Retention v3 Guess-Before-Reveal beats:
+ *  - Anticipation (`[revealSec - anticipationDur, revealSec)`): slow creeping push-in (`1.0 -> 0.955`),
+ *    `-1.5°` FOV tighten, subtle rising handheld breath, and optional micro-windup pull in final `0.15s`.
+ *  - BAM Payoff (`t >= revealSec`): elastic snap-in scaled by `tierIdx` (`3%` low -> `8%` C1, `6.5%` IRL),
+ *    `4–5`-frame decaying micro-shake, subtle Dutch kick on B2/C1, and a 3-frame `impactFlash`
+ *    (plug into `PostStack` `bloomIntensity + delta.impactFlash * 0.05`).
+ */
+export function guessRevealCamOffset(
+  t: number,
+  revealSec: number,
+  opts?: GuessRevealCamOpts
+): GuessRevealCamDelta {
+  const anticipationDur = Math.max(0.15, opts?.anticipationDur ?? 0.55);
+  const tierIdx = Math.max(0, Math.min(5, Math.round(opts?.tierIdx ?? 1)));
+  const windupPull = Boolean(opts?.windupPull);
+
+  const dt = t - revealSec;
+
+  // Before anticipation window: zero offset
+  if (dt < -anticipationDur) {
+    return { distMul: 1, fovDelta: 0, shake: [0, 0], rollDelta: 0, impactFlash: 0 };
+  }
+
+  // Phase 1: Anticipation creep-in leading directly into revealSec
+  if (dt < 0) {
+    const p = clamp01((dt + anticipationDur) / anticipationDur);
+    const eased = CAM_CURVES.wind(p);
+    let distMul = 1 - 0.045 * eased;
+    if (windupPull && dt > -0.15) {
+      const wp = Math.sin(((dt + 0.15) / 0.15) * Math.PI);
+      distMul *= 1 + 0.02 * wp;
+    }
+    const hhAmp = 0.004 + 0.006 * eased;
+    const [hx, hy] = handheld(t, hhAmp, 1.35);
+    return {
+      distMul,
+      fovDelta: -1.5 * eased,
+      shake: [hx, hy],
+      rollDelta: 0,
+      impactFlash: 0,
+    };
+  }
+
+  // Phase 2: BAM Payoff elastic punch + decaying 4-5 frame micro-shake
+  const postFrames = dt * 30;
+  const punchDepthTable = [0.030, 0.042, 0.056, 0.068, 0.080, 0.065];
+  const shakeAmpTable = [0.006, 0.009, 0.013, 0.017, 0.022, 0.015];
+  const punchDepth = punchDepthTable[tierIdx] ?? 0.045;
+  const shakeAmp = shakeAmpTable[tierIdx] ?? 0.010;
+
+  // Immediate elastic snap-in from anticipation depth -> punch peak -> smooth settle back to 1.0
+  const settleEnv = Math.exp(-dt * 4.2);
+  const elasticBounce = Math.exp(-dt * 11.0) * Math.cos(dt * 24.0);
+  const distMul = 1 - (punchDepth * settleEnv + 0.018 * elasticBounce);
+
+  const shakeEnv = Math.exp(-postFrames / 2.2);
+  const sx = shakeEnv * shakeAmp * Math.sin(postFrames * 2.9 + 0.4);
+  const sy = shakeEnv * shakeAmp * Math.cos(postFrames * 3.7 + 1.1);
+
+  // Subtle Dutch roll kick on high-intensity tiers (B2=3, C1=4)
+  const rollAmp = tierIdx === 4 ? 0.012 : tierIdx === 3 ? 0.008 : 0;
+  const rollDelta = rollAmp * Math.exp(-dt * 6.5) * (tierIdx % 2 === 0 ? 1 : -1);
+
+  const impactFlash = postFrames < 3.0 ? 1 - postFrames / 3.0 : 0;
+  const fovDelta = -1.5 * settleEnv;
+
+  return {
+    distMul,
+    fovDelta,
+    shake: [sx, sy],
+    rollDelta,
+    impactFlash,
+  };
+}
+
+/**
+ * Composes a `GuessRevealCamDelta` cleanly onto any base `CamPose` without mutating it.
+ */
+export function applyCamOffset(base: CamPose, delta: GuessRevealCamDelta): CamPose {
+  const dx = base.pos[0] - base.look[0];
+  const dy = base.pos[1] - base.look[1];
+  const dz = base.pos[2] - base.look[2];
+  return {
+    pos: [
+      base.look[0] + dx * delta.distMul + delta.shake[0],
+      base.look[1] + dy * delta.distMul + delta.shake[1],
+      base.look[2] + dz * delta.distMul,
+    ],
+    look: [
+      base.look[0] + delta.shake[0] * 0.45,
+      base.look[1] + delta.shake[1] * 0.45,
+      base.look[2],
+    ],
+    fov: base.fov + delta.fovDelta,
+    roll: (base.roll ?? 0) + delta.rollDelta,
+  };
+}
+
+/**
+ * Discrete hard-cut mini-skit shot definition for Tier-1 multi-angle staging.
+ *
+ * 2D Billboard Safety Rule (Single-World Skits):
+ *   Keep camera azimuth within `±55°` of the scene's front `+Z` arc (`pos[2] > 0.6` looking toward `-Z`)
+ *   so Y-axis billboarded 2D character cards stay framed against decorated `-Z` world geometry (never empty void).
+ *   For over-the-shoulder (OTS) cross-cuts, separate characters by `>= 0.75m` in X and `>= 0.35m` in Z
+ *   so `1.30m`-wide billboard planes never Z-clip, and keep staging inside `x ∈ [-4.2, +4.2], z ∈ [-3.2, +1.5]`
+ *   for the `2048×2048` directional shadow frustum.
+ */
+export type SkitShot = {
+  /** Optional human-readable shot ID (e.g. "a2-prop-cu", "b1-ots-buddy", "b2-bam") */
+  id?: string;
+  /** Shot start time in seconds (inclusive) */
+  start: number;
+  /** Shot end time in seconds (exclusive; final shot holds cleanly past `end`) */
+  end: number;
+  /** Starting camera pose at `start` */
+  from: CamPose;
+  /** Optional ending camera pose at `end` for push-in / pan / drift (defaults to `from`) */
+  to?: CamPose;
+  /** Motion-designer curve name or custom ease function across the shot (default: `"drift"`) */
+  curve?: CamCurveName | EaseFn;
+  /** Optional explicit 3D autofocus point for `PostStack` DOF (defaults to interpolated `pose.look`) */
+  focusTarget?: [number, number, number];
+  /** Optional subtle handheld camera breath amplitude in world meters (default: 0) */
+  handheldAmp?: number;
+  /** Optional handheld frequency multiplier (default: 1.0) */
+  handheldFreq?: number;
+};
+
+export type EvaluatedShot = {
+  pose: CamPose;
+  shot: SkitShot;
+  shotIndex: number;
+  /** 0..1 normalized progress through the active shot */
+  progress: number;
+  /** Exact camera-to-focusTarget distance along camera forward axis (plug directly into `PostStack` `focus`) */
+  focusDist: number;
+};
+
+/**
+ * Evaluates a discrete hard-cut `SkitShot[]` timeline at time `t` (seconds).
+ * Computes smooth intra-shot motion (`from -> to`), optional handheld drift, and exact
+ * forward-axis `focusDist` so hero, NPC, and prop close-ups stay razor-sharp on every cut.
+ */
+export function evalShotList(t: number, shots: SkitShot[]): EvaluatedShot {
+  if (shots.length === 0) {
+    const fallbackShot: SkitShot = {
+      id: "default",
+      start: 0,
+      end: 1,
+      from: { pos: [0, 1.48, 2.6], look: [0, 1.42, -0.3], fov: 46, roll: 0 },
+    };
+    return {
+      pose: fallbackShot.from,
+      shot: fallbackShot,
+      shotIndex: 0,
+      progress: 0,
+      focusDist: 2.9,
+    };
+  }
+
+  let shotIndex = shots.length - 1;
+  if (t < shots[0].start) {
+    shotIndex = 0;
+  } else {
+    for (let i = 0; i < shots.length; i++) {
+      if (t >= shots[i].start && t < shots[i].end) {
+        shotIndex = i;
+        break;
+      }
+      if (i < shots.length - 1 && t >= shots[i].end && t < shots[i + 1].start) {
+        shotIndex = i;
+        break;
+      }
+    }
+  }
+
+  const shot = shots[shotIndex];
+  const span = Math.max(1e-4, shot.end - shot.start);
+  const rawP = clamp01((t - shot.start) / span);
+  const ease =
+    typeof shot.curve === "function"
+      ? shot.curve
+      : shot.curve
+      ? CAM_CURVES[shot.curve]
+      : CAM_CURVES.drift;
+  const p = ease(rawP);
+
+  const a = shot.from;
+  const b = shot.to ?? shot.from;
+  const pose: CamPose = {
+    pos: [
+      a.pos[0] + (b.pos[0] - a.pos[0]) * p,
+      a.pos[1] + (b.pos[1] - a.pos[1]) * p,
+      a.pos[2] + (b.pos[2] - a.pos[2]) * p,
+    ],
+    look: [
+      a.look[0] + (b.look[0] - a.look[0]) * p,
+      a.look[1] + (b.look[1] - a.look[1]) * p,
+      a.look[2] + (b.look[2] - a.look[2]) * p,
+    ],
+    fov: a.fov + (b.fov - a.fov) * p,
+    roll: (a.roll ?? 0) + ((b.roll ?? 0) - (a.roll ?? 0)) * p,
+  };
+
+  if (shot.handheldAmp && shot.handheldAmp > 0) {
+    const [dx, dy, dz] = handheld(t, shot.handheldAmp, shot.handheldFreq ?? 1.0);
+    pose.pos[0] += dx;
+    pose.pos[1] += dy;
+    pose.pos[2] += dz;
+    pose.look[0] += dx * 0.55;
+    pose.look[1] += dy * 0.55;
+  }
+
+  const target = shot.focusTarget ?? pose.look;
+  const ldx = pose.look[0] - pose.pos[0];
+  const ldy = pose.look[1] - pose.pos[1];
+  const ldz = pose.look[2] - pose.pos[2];
+  const lLen = Math.max(1e-4, Math.hypot(ldx, ldy, ldz));
+  const focusDist = Math.max(
+    0.4,
+    ((target[0] - pose.pos[0]) * ldx +
+      (target[1] - pose.pos[1]) * ldy +
+      (target[2] - pose.pos[2]) * ldz) /
+      lLen
+  );
+
+  return { pose, shot, shotIndex, progress: rawP, focusDist };
+}

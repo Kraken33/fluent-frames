@@ -1,12 +1,16 @@
+export type WordRole = "clue" | "reveal" | "bam";
+
 export type WordTiming = {
-  /** Spoken word (German, preserving capitalization and punctuation) */
+  /** Spoken word (preserving capitalization and punctuation) */
   w: string;
   /** Start time in seconds */
   s: number;
   /** End time in seconds */
   e: number;
-  /** Optional emphasis highlight (e.g. twist words or numbers) */
+  /** Optional emphasis highlight (e.g. twist words or target vocabulary) */
   accent?: boolean;
+  /** Optional Retention v3 semantic role for Guess-Before-Reveal caption choreography */
+  role?: WordRole;
 };
 
 export type LightMood = "day" | "golden" | "bunkerAlert" | "labCold";
