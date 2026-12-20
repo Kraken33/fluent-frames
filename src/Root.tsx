@@ -31,6 +31,14 @@ import {
   EP04_SCARED_BAKERY_PARALLAX_FRAMES,
   Ep04ScaredBakeryParallax,
 } from "./episodes/ep04-scared-bakery/Ep04ScaredBakeryParallax";
+import {
+  STYLE_2D_COMPARISON_FRAMES,
+  Style2DComparison,
+} from "./episodes/ep04-scared-bakery/Style2DComparison";
+import {
+  EP05_HUNGRY_WALK_FRAMES,
+  Ep05HungryWalk,
+} from "./episodes/ep05-hungry-walk/Ep05HungryWalk";
 
 const DEFAULT_PROPS: EpisodeRenderProps = {
   safeZone: "off",
@@ -107,6 +115,24 @@ export const RemotionRoot: React.FC = () => {
         id="Ep04ScaredBakeryParallax"
         component={Ep04ScaredBakeryParallax}
         durationInFrames={EP04_SCARED_BAKERY_PARALLAX_FRAMES}
+        fps={VIDEO_SPEC.fps}
+        width={VIDEO_SPEC.width}
+        height={VIDEO_SPEC.height}
+        defaultProps={DEFAULT_PROPS}
+      />
+      <Composition
+        id="Style2DComparison"
+        component={Style2DComparison}
+        durationInFrames={STYLE_2D_COMPARISON_FRAMES}
+        fps={VIDEO_SPEC.fps}
+        width={VIDEO_SPEC.width}
+        height={VIDEO_SPEC.height}
+        defaultProps={DEFAULT_PROPS}
+      />
+      <Composition
+        id="Ep05HungryWalk"
+        component={Ep05HungryWalk}
+        durationInFrames={EP05_HUNGRY_WALK_FRAMES}
         fps={VIDEO_SPEC.fps}
         width={VIDEO_SPEC.width}
         height={VIDEO_SPEC.height}

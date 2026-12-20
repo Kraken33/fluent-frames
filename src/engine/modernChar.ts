@@ -148,6 +148,8 @@ export type DrawCharOpts = {
   headTilt?: number;
   headShiftX?: number;
   walkPhase?: number;
+  /** Smooth 0..1 blend between standing pose (0) and full 4-phase walk cycle (1). Defaults to 1 when walkPhase > 0. */
+  walkBlend?: number;
   /** 0 = normal walk (default), 1 = athletic urgent sprint (bent pumping arms, high heel kick, flight bounce!) */
   runIntensity?: number;
   dancePhase?: number;
@@ -4973,6 +4975,7 @@ export function drawModernChar(
     headTilt = 0,
     headShiftX = 0,
     walkPhase = 0,
+    walkBlend,
     runIntensity = 0,
     dancePhase = 0,
     wavePhase = 0,
@@ -5455,9 +5458,21 @@ export function drawModernChar(
       ? 256
       : 300;
   const runAmt = posture === "standing" ? Math.max(0, Math.min(1, runIntensity)) : 0;
-  const isMovingLegs = walkPhase > 0 || runAmt > 0.01;
-  // Walk bob vs authentic sprint Contact-dip (-10px) -> Flight-peak (+32px) vertical arc!
-  const walkBob = isMovingLegs && posture === "standing" ? Math.abs(Math.sin(walkPhase * Math.PI * 2)) * 16 : 0;
+  const effWalkBlend =
+    posture === "standing"
+      ? walkBlend !== undefined
+        ? Math.max(0, Math.min(1, walkBlend))
+        : walkPhase > 0
+          ? 1
+          : 0
+      : 0;
+  const isMovingLegs = effWalkBlend > 0.01 || runAmt > 0.01;
+  // Animator's Survival Kit 4-phase walk bob: dips DOWN on Contact-Down (p ~ 0.12 & 0.62),
+  // rises UP on Passing-Up (p ~ 0.37 & 0.87) for natural grounded weight!
+  const walkBob =
+    isMovingLegs && posture === "standing"
+      ? (-Math.sin((walkPhase * 4 - 0.15) * Math.PI) * 11 + 2) * effWalkBlend
+      : 0;
   const runBob = runAmt > 0 ? Math.sin((walkPhase * 4 - 0.35) * Math.PI) * 22 + 12 : 0;
   const bob = walkBob * (1 - runAmt) + runBob * runAmt;
   const breathLift = effBreath * 7;
@@ -5491,8 +5506,31 @@ export function drawModernChar(
   const stretchRise = useGroundedStandingIK ? Math.max(0, squash) * 10 : 0;
   const pelvisY = hipY + crouchSink - stretchRise;
 
-  // ---- 1. LEGS NODE (Grounded 2-Bone IK Standing, Ladder climb, Kneeling, OR true 90°-bent seated legs!) ----
-  const stride = walkPhase > 0 && posture === "standing" ? Math.sin(walkPhase * Math.PI * 2) * (isProfile ? 68 : 36) : 0;
+  // ---- 1. LEGS NODE (Grounded 2-Bone IK Standing, 4-Phase Walk, Ladder climb, Kneeling, OR seated!) ----
+  const evalWalkLeg = (ph: number, strideAmp: number, liftAmp: number) => {
+    const p = ((ph % 1) + 1) % 1;
+    // 0..0.56: Grounded stance — foot stays flat on floor pushing linearly backward (+stride -> -stride)
+    // with natural heel-off roll during the final 32% of push-off!
+    if (p < 0.56) {
+      const u = p / 0.56;
+      return {
+        x: strideAmp * (1 - 2 * u),
+        lift: 0,
+        heel: u > 0.66 ? ((u - 0.66) / 0.34) * 0.85 : 0,
+      };
+    }
+    // 0.56..1.0: Swing phase — knee bends smoothly through passing position and lands on front heel!
+    const u = (p - 0.56) / 0.44;
+    const ease = 0.5 - 0.5 * Math.cos(u * Math.PI);
+    const lift = Math.pow(Math.sin(u * Math.PI), 0.85) * liftAmp;
+    return {
+      x: strideAmp * (-1 + 2 * ease),
+      lift,
+      heel: Math.max(0, 1 - u * 2.4) * 0.55,
+    };
+  };
+
+  const stride = effWalkBlend > 0.01 && posture === "standing" ? Math.sin(walkPhase * Math.PI * 2) * (isProfile ? 68 : 36) * effWalkBlend : 0;
   if (drawLegs && posture === "standing") {
     if (armPose === "climb_ladder") {
       // Opposite-limb rung stepping: alternating high knee/foot lifts matching hand-over-hand ladder climb!
@@ -5503,12 +5541,20 @@ export function drawModernChar(
       drawLegNode(ctx, cx - 44, hipY, -10, liftNear, soleY, cfg.pantsColor, !isBack, false, pitch, undefined, 0, skipPitchLayoutShift);
     } else if (isProfile) {
       const stancePx = stanceWidth * 44;
+      const nearWalk = evalWalkLeg(walkPhase, 84, 52);
+      const farWalk = evalWalkLeg(walkPhase + 0.5, 84, 52);
+      const wFarX = (cx - 22 - stancePx) * (1 - effWalkBlend) + (cx + farWalk.x) * effWalkBlend + footOffsetL[0];
+      const wNearX = (cx + 26 + stancePx) * (1 - effWalkBlend) + (cx + nearWalk.x) * effWalkBlend + footOffsetR[0];
+      const wFarL = farWalk.lift * effWalkBlend + Math.max(0, footOffsetL[1]);
+      const wNearL = nearWalk.lift * effWalkBlend + Math.max(0, footOffsetR[1]);
+      const wFarHeel = Math.max(heelLiftL, farWalk.heel * effWalkBlend);
+      const wNearHeel = Math.max(heelLiftR, nearWalk.heel * effWalkBlend);
+
       if (runAmt > 0.01) {
         // Authentic 4-phase athletic sprint cycle (stance push-back -> toe-off -> high-heel swing -> knee drive!)
         const evalRunLeg = (ph: number) => {
           const p = ((ph % 1) + 1) % 1;
           if (p < 0.36) {
-            // Grounded stance: foot pushes linearly backward from +108px to -114px on floor!
             const u = p / 0.36;
             return {
               x: 108 - u * 222,
@@ -5516,7 +5562,6 @@ export function drawModernChar(
               heel: u > 0.60 ? ((u - 0.60) / 0.40) * 0.90 : 0,
             };
           }
-          // Airborne recovery swing: curved whip forward with high rear heel kick!
           const u = (p - 0.36) / 0.64;
           const ease = 0.5 - 0.5 * Math.cos(u * Math.PI);
           const lift = Math.sin(u * Math.PI) * 86;
@@ -5528,33 +5573,36 @@ export function drawModernChar(
         };
         const nearRun = evalRunLeg(walkPhase);
         const farRun = evalRunLeg(walkPhase + 0.5);
-        const wFarX = cx - 22 - stancePx - stride + footOffsetL[0];
-        const wNearX = cx + 26 + stancePx + stride + footOffsetR[0];
-        const wFarL = Math.max(0, stride * 0.38) + Math.max(0, footOffsetL[1]);
-        const wNearL = Math.max(0, -stride * 0.38) + Math.max(0, footOffsetR[1]);
         const farFootX = wFarX * (1 - runAmt) + (cx + farRun.x + footOffsetL[0]) * runAmt;
         const nearFootX = wNearX * (1 - runAmt) + (cx + nearRun.x + footOffsetR[0]) * runAmt;
         const farLift = wFarL * (1 - runAmt) + (farRun.lift + Math.max(0, footOffsetL[1])) * runAmt;
         const nearLift = wNearL * (1 - runAmt) + (nearRun.lift + Math.max(0, footOffsetR[1])) * runAmt;
-        drawLegNode(ctx, cx - 8 + hipShiftX, pelvisY, 0, farLift, soleY, cfg.pantsColor, true, true, pitch, farFootX, Math.max(heelLiftL, farRun.heel * runAmt), skipPitchLayoutShift);
-        drawLegNode(ctx, cx + 10 + hipShiftX, pelvisY, 0, nearLift, soleY, cfg.pantsColor, true, false, pitch, nearFootX, Math.max(heelLiftR, nearRun.heel * runAmt), skipPitchLayoutShift);
+        drawLegNode(ctx, cx - 8 + hipShiftX, pelvisY, 0, farLift, soleY, cfg.pantsColor, true, true, pitch, farFootX, Math.max(wFarHeel, farRun.heel * runAmt), skipPitchLayoutShift);
+        drawLegNode(ctx, cx + 10 + hipShiftX, pelvisY, 0, nearLift, soleY, cfg.pantsColor, true, false, pitch, nearFootX, Math.max(wNearHeel, nearRun.heel * runAmt), skipPitchLayoutShift);
       } else {
-        const farFootX = cx - 22 - stancePx - stride + footOffsetL[0];
-        const nearFootX = cx + 26 + stancePx + stride + footOffsetR[0];
-        const farLift = Math.max(0, stride * 0.38) + Math.max(0, footOffsetL[1]);
-        const nearLift = Math.max(0, -stride * 0.38) + Math.max(0, footOffsetR[1]);
-        drawLegNode(ctx, cx - 8 + hipShiftX, pelvisY, 0, farLift, soleY, cfg.pantsColor, true, true, pitch, farFootX, heelLiftL, skipPitchLayoutShift);
-        drawLegNode(ctx, cx + 10 + hipShiftX, pelvisY, 0, nearLift, soleY, cfg.pantsColor, true, false, pitch, nearFootX, heelLiftR, skipPitchLayoutShift);
+        drawLegNode(ctx, cx - 8 + hipShiftX, pelvisY, 0, wFarL, soleY, cfg.pantsColor, true, true, pitch, wFarX, wFarHeel, skipPitchLayoutShift);
+        drawLegNode(ctx, cx + 10 + hipShiftX, pelvisY, 0, wNearL, soleY, cfg.pantsColor, true, false, pitch, wNearX, wNearHeel, skipPitchLayoutShift);
       }
     } else {
       const baseHalf = Math.round(44 - profileBlend * 34);
       const stancePx = stanceWidth * 46;
-      const farFootX = cx + baseHalf + 4 + stancePx + stride + footOffsetL[0];
-      const nearFootX = cx - baseHalf - 4 - stancePx - stride + footOffsetR[0];
-      const farLift = Math.max(0, -stride * 0.35) + Math.max(0, footOffsetL[1]);
-      const nearLift = Math.max(0, stride * 0.35) + Math.max(0, footOffsetR[1]);
-      drawLegNode(ctx, cx + baseHalf + hipShiftX * 0.85, pelvisY, 0, farLift, soleY, cfg.pantsColor, true, true, pitch, farFootX, heelLiftL, skipPitchLayoutShift);
-      drawLegNode(ctx, cx - baseHalf + hipShiftX * 0.85, pelvisY, 0, nearLift, soleY, cfg.pantsColor, !isBack && !isBack34, false, pitch, nearFootX, heelLiftR, skipPitchLayoutShift);
+      const standFarX = cx + baseHalf + 4 + stancePx;
+      const standNearX = cx - baseHalf - 4 - stancePx;
+
+      // True 3/4 passing walk cycle: bold, readable cartoon A-frame stride crossing cleanly past center!
+      const walkHipHalf = Math.round(baseHalf * (1 - 0.58 * effWalkBlend));
+      const nearWalk = evalWalkLeg(walkPhase, 94, 52);
+      const farWalk = evalWalkLeg(walkPhase + 0.5, 94, 52);
+
+      const farFootX = standFarX * (1 - effWalkBlend) + (cx + 12 + farWalk.x) * effWalkBlend + footOffsetL[0];
+      const nearFootX = standNearX * (1 - effWalkBlend) + (cx - 12 + nearWalk.x) * effWalkBlend + footOffsetR[0];
+      const farLift = farWalk.lift * effWalkBlend + Math.max(0, footOffsetL[1]);
+      const nearLift = nearWalk.lift * effWalkBlend + Math.max(0, footOffsetR[1]);
+      const farHeel = Math.max(heelLiftL, farWalk.heel * effWalkBlend);
+      const nearHeel = Math.max(heelLiftR, nearWalk.heel * effWalkBlend);
+
+      drawLegNode(ctx, cx + walkHipHalf + hipShiftX * 0.85, pelvisY, 0, farLift, soleY, cfg.pantsColor, true, true, pitch, farFootX, farHeel, skipPitchLayoutShift);
+      drawLegNode(ctx, cx - walkHipHalf + hipShiftX * 0.85, pelvisY, 0, nearLift, soleY, cfg.pantsColor, !isBack && !isBack34, false, pitch, nearFootX, nearHeel, skipPitchLayoutShift);
     }
   } else if (drawLegs && isKneeling) {
     drawKneelingLegNode(ctx, cx, hipY, soleY, cfg.pantsColor, isProfile, true);
@@ -5583,7 +5631,9 @@ export function drawModernChar(
   const shY = torsoTop + 56;
   const [lxOff, lyOff] = armOffsetL;
   const [rxOff, ryOff] = armOffsetR;
-  const runArm = walkPhase > 0 ? Math.sin(walkPhase * Math.PI * 2) * 64 : 0;
+  // Contralateral walk arm swing: bold, charismatic silhouette separation with natural elbow bend!
+  const runArm = effWalkBlend > 0.01 ? Math.cos(walkPhase * Math.PI * 2) * 82 * effWalkBlend : 0;
+  const armLag = effWalkBlend > 0.01 ? Math.sin(walkPhase * Math.PI * 2) * 24 * effWalkBlend : 0;
 
   // Far arm sits behind torso on leading (+X) side in 3/4 & profile — angled cleanly outside hem so it reads in silhouette!
   const farShX =
@@ -5752,10 +5802,10 @@ export function drawModernChar(
       ctx,
       farShX,
       shY,
-      farShX + (isProfile ? 46 : 44) + runArm * 0.6 + rxOff * 0.4,
-      shY + 128 + ryOff * 0.4,
-      farShX + (isProfile ? 68 : 42) + runArm * 1.05 + rxOff,
-      shY + 244 - Math.abs(runArm) * 0.45 + ryOff,
+      farShX + (isProfile ? 42 : 44) + runArm * 0.58 + rxOff * 0.4,
+      shY + 126 - Math.max(0, runArm) * 0.18 + ryOff * 0.4,
+      farShX + (isProfile ? 62 : 46) + runArm * 1.12 + armLag + rxOff,
+      shY + 240 - Math.max(0, runArm) * 0.55 - Math.abs(runArm) * 0.2 + ryOff,
       cfg.topColor,
       cfg.skin,
       true,
@@ -6123,10 +6173,10 @@ export function drawModernChar(
       ctx,
       nearShX,
       shY + 4,
-      nearShX - (isProfile ? 20 : 34) - runArm * 0.65 + lxOff * 0.4,
-      shY + 132 + lyOff * 0.4,
-      nearShX - (isProfile ? -14 : 26) - runArm * 1.1 + lxOff,
-      shY + 248 - Math.abs(runArm) * 0.45 + lyOff,
+      nearShX - (isProfile ? 18 : 34) - runArm * 0.62 + lxOff * 0.4,
+      shY + 130 - Math.max(0, -runArm) * 0.18 + lyOff * 0.4,
+      nearShX - (isProfile ? -12 : 22) - runArm * 1.15 - armLag + lxOff,
+      shY + 244 - Math.max(0, -runArm) * 0.55 - Math.abs(runArm) * 0.2 + lyOff,
       cfg.topColor,
       cfg.skin,
       false,

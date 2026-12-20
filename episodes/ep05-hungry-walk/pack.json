@@ -1,0 +1,62 @@
+{
+  "pack_id": "ep05_hungry_walk",
+  "episode_code": "PACK #05",
+  "title": "Stop Saying HUNGRY (A2→C1 + IRL)",
+  "base_word": "hungry",
+  "composition": "Ep05HungryWalk",
+  "format": "retention_v3_game_stages_2d",
+  "art_style": "indie_hilda",
+  "skipped_levels": ["A1"],
+  "cards": [
+    {
+      "beat_key": "a2",
+      "level": "A2",
+      "phrase": "starving",
+      "phonetic": "/ˈstɑːr.vɪŋ/",
+      "part_of_speech": "adjective",
+      "meaning": "very hungry, needing food soon",
+      "example": "I'm starving right now.",
+      "sentenceTemplate": "I'm {word} right now."
+    },
+    {
+      "beat_key": "b1",
+      "level": "B1",
+      "phrase": "famished",
+      "phonetic": "/ˈfæm.ɪʃt/",
+      "part_of_speech": "adjective",
+      "meaning": "extremely hungry, weak and drained",
+      "example": "I was totally famished.",
+      "sentenceTemplate": "I was totally {word}."
+    },
+    {
+      "beat_key": "b2",
+      "level": "B2",
+      "phrase": "ravenous",
+      "phonetic": "/ˈræv.ə.nəs/",
+      "part_of_speech": "adjective",
+      "meaning": "wildly hungry, ready to eat anything",
+      "example": "I felt completely ravenous.",
+      "sentenceTemplate": "I felt completely {word}."
+    },
+    {
+      "beat_key": "c1",
+      "level": "C1",
+      "phrase": "could eat a horse",
+      "phonetic": "/kʊd iːt ə hɔːrs/",
+      "part_of_speech": "idiom",
+      "meaning": "dramatically hungry (huge appetite)",
+      "example": "I could eat a horse!",
+      "sentenceTemplate": "I {word}!"
+    },
+    {
+      "beat_key": "irl",
+      "level": "IRL",
+      "phrase": "I'm hangry",
+      "phonetic": "/aɪm ˈhæŋ.ɡri/",
+      "part_of_speech": "slang",
+      "meaning": "angry because you need food",
+      "example": "Sorry, I'm hangry!",
+      "sentenceTemplate": "Sorry, {word}!"
+    }
+  ]
+}
